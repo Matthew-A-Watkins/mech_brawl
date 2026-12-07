@@ -91,7 +91,7 @@ Why this approach and not ControllerManager:
 | ServerScriptService › Mechs › **MechService** | ModuleScript | `MechService.luau` |
 | ServerScriptService › **TestArena** | **Script** | `src/ServerScriptService/TestArena.server.luau` |
 | ReplicatedStorage › **Match** | Folder | `src/ReplicatedStorage/Match/` (`MatchConfig`, and `Client/` with `MatchHud`, `ShopWindow`) |
-| ServerScriptService › **Match** | Folder | `src/ServerScriptService/Match/`: **Script** `MatchServer`, ModuleScripts `MapBuilder`, `MatchRemotes`, `Economy`, `Shop`, `Projectiles`, `Turrets`, `Creeps`, `Bots` |
+| ServerScriptService › **Match** | Folder | `src/ServerScriptService/Match/`: **Script** `MatchServer`, ModuleScripts `MapBuilder`, `MatchRemotes`, `Economy`, `Shop`, `Projectiles`, `Turrets`, `Creeps`, `Bots`, `NpcAnimation` |
 
 Names matter: the scripts find each other by name. Everything not marked LocalScript or Script is a ModuleScript.
 
@@ -99,7 +99,19 @@ Names matter: the scripts find each other by name. Everything not marked LocalSc
 
 ### Option A: Rojo (fastest)
 
-`default.project.json` is included. Run `rojo serve` in this folder and connect with the Rojo Studio plugin.
+There are two places, and each has its own project file. Both contain all the code, and a `PlaceRole` module tells the scripts which place they're in.
+
+| Place | Project file | Serve with |
+|---|---|---|
+| Match place | `default.project.json` | `rojo serve` |
+| Lobby place | `lobby.project.json` | `rojo serve lobby.project.json` |
+
+Open the matching place file in Studio and connect with the Rojo plugin.
+
+**Going live:**
+1. Publish both places into the same experience.
+2. Make the lobby the start place.
+3. Paste both PlaceIds into `ReplicatedStorage/Lobby/LobbyConfig` (`LobbyPlaceId`, `MatchPlaceId`).
 
 ### Option B: by hand
 
@@ -128,7 +140,7 @@ Names matter: the scripts find each other by name. Everything not marked LocalSc
 | Shift (hold) | Sprint |
 | Space | Jump; hold to auto-hop |
 | C / Left Ctrl | Crouch; slide if fast enough |
-| Q | Dash |
+| Q | Dash (2 charges). Look up first to **up-dash** straight up |
 | 1 / 2 / 3 / 4 | AR / pistol / knife / sniper |
 | Left click | Fire (guns) or slash (knife). Hold for full-auto and repeated slashes. |
 | Right click | Aim down sights (AR), scope (sniper) |
@@ -305,7 +317,36 @@ Other players see your bullets, and you get a hit marker when the server confirm
 
 **Mech size:** mechs are 1.5× (`MechConfig.Mech.Scale`). The model is built at 1x and scaled; size-dependent distances (probes, camera, punch / sword / ram / electric reach, strides) are written for 1x and scaled at the end of `MechConfig` and `KitConfig`.
 
-**Pilot wall running** is on (`MovementConfig.WallRun.Enabled`); the camera leans away from the wall.
+**Pilot wall running** is on (`MovementConfig.WallRun.Enabled`); the camera leans away from the wall. Run along a wall and jump at it to latch on.
+- **Latching:** you keep your speed and any upward momentum, and a fall is caught.
+- **During the run:** gravity starts near zero and eases in, so the run arcs down. A gentle pull keeps you on the wall, and short gaps like window frames don't knock you off.
+- **Leaving:** jump to kick off (out, up, and toward where you're looking), crouch to drop.
+
+**Up-dash:** dash while looking up (past 35°) to launch straight up, about 18 studs, for scaling buildings. It works from the ground, mid-air and off a wall run (`Dash.UpDash`). Pilots now have **2 dash charges** (3s each). Mechs don't up-dash; they have jets.
+
+**Stairs** in city buildings are a smooth invisible ramp under visual steps, because step-ups snag the movement controller.
+
+## Lobby
+
+Everyone loads into the **lobby place**: a hangar with a movement playground (ramps, wall-run walls, crates, a catwalk). There are no weapons or mechs here.
+
+**Deployment pads.** Four glowing rings stand along the front, each with a sign above it and a showcase mech behind.
+- **Joining:** run into a ring to join that squad (up to 4); step out to leave.
+- **Refused:** a full, locked or launching squad pushes you back out, and so does a squad that kicked you.
+
+**The host** is the first one in, marked with a crown. If they leave, the longest-waiting member takes over. Hold **G** for a cursor to use the squad panel:
+- **Kick:** removes a member, who can't rejoin that pad until it launches or empties.
+- **Lock:** stops anyone new from joining.
+- **Fill with AI:** empty slots get AI opponents (on by default).
+- **START / CANCEL:** a 5-second countdown (shown on the sign and on everyone's screen). Anyone can still step out; the host stepping out cancels it.
+
+**Launch:** the squad is teleported together to a fresh reserved server of the match place (`TeleportData`: party, host, fill AI).
+- **Who plays:** that server waits up to 20s for everyone, then plays only that squad. Anyone else who lands there is sent back.
+- **After the results:** a 15-second vote with **PLAY AGAIN** and **BACK TO LOBBY**. If every squad member votes Again, a new match starts on the same server; otherwise everyone goes back to the lobby. BACK TO LOBBY takes you back immediately.
+
+**Studio:** teleports don't work in Studio. In the lobby place a launched squad plays its match on the same Studio server: the map builds 4000 studs away from the hangar, and you're dropped back at the lobby spawn afterwards. Opening the match place directly still runs matches with whoever is there (the old behaviour).
+
+Tuning is in `LobbyConfig`: pad count and radius, squad size, countdown, fill-AI default, cursor key, how long to wait for the squad, and results time. The scripts are `ServerScriptService/Lobby` (`LobbyServer`, `LobbyBuilder`, `LobbyBridge`) and `ReplicatedStorage/Lobby/Client/LobbyHud`.
 
 ## Match (4 players, 10 minutes)
 
@@ -314,23 +355,40 @@ Other players see your bullets, and you get a hit marker when the server confirm
 **The map** is regenerated every match (it clears `Workspace.Terrain` when it does).
 - **Bases:** four on the diagonals, each a bowl ringed by mountains too tall to jet over, with one opening facing the city (like a cornucopia).
 - **Base forcefields:** until the battle starts, each base sits under a forcefield dome. You can walk through it and shoot out of it, but every shot, rocket, laser, beam, EMP or melee hit coming in from outside is blocked, on screen and on the server. The domes drop when the battle starts.
-- **The city:** a 6 × 5 grid with 40-stud streets (room for the bigger mechs), about 600 × 470 studs. Buildings have 2–4 walkable storeys plus a walkable roof, with stairs inside and big upper windows to shoot out of (`MatchConfig.Map.Floors` / `FloorHeight`).
-  - **Buildings:** most blocks have pilot-sized doors and small windows, so mechs can't get in. Many have tall upper storeys with window bands, neon signs and rooftop clutter (only the ground floor is open).
-  - **Other blocks:** one is a park with trees, one a square with a monument, and two are parking lots.
-  - **Streets:** streetlights, crosswalks, parked cars and concrete barriers.
+- **The city:** a 5 × 4 grid of big blocks, about 860 × 620 studs, mostly commercial. It has 40-stud asphalt streets for mechs, and blocks are split by 12-stud alleys that only pilots fit through.
+  - **Commercial buildings:** up to 5 storeys, with storefront windows and shop fascias at street level, signs, and billboards on some roofs.
+  - **Street furniture:** dead traffic lights at intersections and bus shelters.
+  - **Commercial blocks:** 2–4 walk-in buildings of 2–4 storeys plus a walkable roof, with stairs inside and big upper windows to shoot out of. Dumpsters sit in the alleys.
+  - **Residential blocks:** rows of 1–2 storey houses with pitched roofs, front yards and picket fences, and a back alley between the rows.
+  - **Other blocks:** parks, plazas and a parking lot.
+  - **Streets:** lane markings, crosswalks, streetlights, abandoned cars, hydrants and barriers.
+- **Destructible buildings:** walls, upper floors and stairs. Each flight of stairs breaks as one piece (`Map.StairHealth`). Every wall and floor piece has health (4 per square stud, 60–500). Shoot it, knife it, punch or slash it with a mech (×2 damage), stomp near it, or hit it with rockets or the Sunder Laser. It bursts apart, and nothing falls down. Ram dashes still ignore walls. Tune it with `Map.WallHealthPerArea` / `WallHealthMin` / `WallHealthMax` and `MechConfig.Mech.WallDamageMultiplier`.
+- **Recently hit by a catastrophe:**
+  - **Buildings:** some have a collapsed top storey, and some have blast holes.
+  - **Streets:** most cars are just abandoned, with a few burnt or flipped. About half the streetlights still work, and some lean or have fallen. There are craters, rubble heaps, rooftop smoke columns and fires still burning.
+  - **Light:** a dusty orange haze. During a match `Lighting` is changed: Atmosphere, colour grade, late-afternoon time.
+  - **Tuning:** `MatchConfig.Map` (`CollapseChance`, `BlastHoleChance`, `Craters`, `RubbleHeaps`, `SmokeColumns`, `Fires`, `Atmosphere`).
+  - **Ground:** terrain, grass outside the city and asphalt inside it, so hills blend in and no grass grows through the streets.
 - **Plains:** between the city and the bases there are rolling hills, rock clusters and groves of trees and bushes for cover. Leaves stop bullets, but mechs walk through them. The straight lanes from each base opening stay clear.
 
 **Phases.**
 | Phase | Length | What happens |
 |---|---|---|
 | Prep | 5:00 | Farm scrap, bank it at home, upgrade at your terminal. Pilots revive at their base (3s). Mechs can fight, but a destroyed mech is gone for good. |
-| Battle | 5:00 | The shop closes and base turrets stand down. A pilot who dies is **eliminated** (their mech goes too). Last pilot standing wins; at time-out the survivor whose mech has the most health left wins. |
+| Battle | 5:00 | The shop closes and base turrets stand down. A pilot who dies is **eliminated**; their mech stays, empty, for anyone to take. Last pilot standing wins; at time-out the survivor whose mech has the most health left wins. |
 | Ended | 0:12 | Winner shown, then a fresh match. |
 
 You can get in and out of your mech any time (E). There's no repair except Repair Drones.
 
+**Pilots and mechs are separate.** The goal is to be the last pilot standing.
+- **Stealing:** any empty mech can be boarded by anyone ("[E] STEAL MECH"), and whoever climbs in owns it.
+- **Kit:** the mech's kit and stars go with it. The previous owner is left without one until they take another, and the upgrade bay works on whatever mech you own now.
+- **Death:** a pilot dying, or being eliminated, leaves their mech standing there.
+
 **Scrap.**
-- **Crystals** grow at random spots in the town, mostly inside the buildings (16 at a time). Shoot or knife one apart (120 HP) and it bursts into 40 scrap worth of shards. A new crystal grows somewhere random a minute later.
+- **Crystals** grow at random spots in the city, mostly inside the buildings (32 at a time). Shoot or knife one apart (120 HP) and it bursts into 40 scrap worth of shards. A new crystal grows somewhere random a minute later.
+- **Loose scrap:** 24 piles of 20 lie outside building doors in the streets and alleys, topped back up every 20s.
+- **Hoarding:** your unspent scrap (carried + banked) makes you a target. Over 800 you glow for everyone else; at 1000 or more you're visible through walls. Your HUD warns you when it's you (`Economy.GlowAbove` / `RevealAt`).
 - **Grunts** walk out of the city's building doors and patrol the street outside. They shoot slow laser bursts you can strafe and hide from, and drop 20 scrap when killed. A replacement comes out of a random building 25s later.
 - Walking over shards (or driving over them in your mech) **carries** them. Carried scrap **banks** the moment you're back inside your base. Only banked scrap can be spent. **Dying drops everything you carry.** There's no passive income.
 
@@ -348,13 +406,20 @@ You can get in and out of your mech any time (E). There's no repair except Repai
 
 **AI opponents** fill empty slots, and hand theirs over to a player who joins during prep.
 - **Prep:** they path to the nearest crystal, harvest it, grab shards, head home once carrying about 120 (or near the end of prep) and buy random upgrades.
-- **Battle:** they climb into their mech and hunt the nearest enemy, circle-strafing and dashing; without a mech they fight on foot.
+- **Battle:** they climb into their mech and hunt the nearest enemy, circle-strafing and dashing. If they have no mech, they go and steal the nearest empty one, and fight on foot if there isn't one.
+- **Movement:** smooth pathing (resuming from where they are, following waypoints every frame), constraint-based mech turning, and proper walk / run / idle animations (`NpcAnimation`, also used by grunts).
 - **Limits:** they only buy parts they can use (hull / gatling / dash stars, Fortified, Electrified, Scorch Dash) and never use specials.
 
 **HUD.**
 - Phase and timer at the top; scrap carried and banked at the top left; pickup popups; and a HOME marker over your base while you carry scrap.
 - **Battle warnings:** "BATTLE IN 1 MINUTE" and "BATTLE IN 30 SECONDS". The timer pulses red for the last 30 seconds, and a big 10-second countdown beeps you into the battle (`Phases.PrepWarnings` / `Countdown` / `CountdownSound`).
 - When you're eliminated, the camera follows someone still in.
+- **Battle ping:** every 10s of the battle, every pilot and grunt within 300 studs shows a heartbeat-sensor blip on their chest for 0.5s: a dark red core with a two-beat pulse. It shows through walls and through the hull of the mech they're piloting, and it's sized in world units, so far-away blips are small (`MatchConfig.Ping`).
+- **Mech damage:**
+  - **Below 50% health:** a mech throws bursts of sparks from its hull and arms, with flashes of light.
+  - **Below 25% health:** it also pours thick black smoke and burns, and wrecks smoke too.
+  - **Pilot HUD:** a pulsing HULL DAMAGED / HULL CRITICAL warning.
+  - **Tuning:** `MechAnimation.SparkBelow` / `SmokeBelow`, plus an optional crackle sound in `MechSounds.DamageCrackle`. The hit that cracks a cockpit shield pops a blue broken-shield symbol over the damage number.
 
 **Studio shortcuts:** F6 skips to the next phase, F7 adds 500 banked scrap (`MatchConfig.Dev`).
 

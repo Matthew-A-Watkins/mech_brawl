@@ -72,6 +72,11 @@ local function explode(rocket, position: Vector3, hitPart: BasePart?)
 	local R = ctx.Kit.Rockets
 	ctx.Remotes.Effect:FireAllClients("RocketHit", { id = rocket.id, position = position })
 
+	-- Blasts break building walls nearby (not through a base forcefield).
+	if not (hitPart and hitPart:GetAttribute("BaseShield")) then
+		ctx.DamageService.DamageWallsInRadius(position, R.SplashRadius, R.MechDamage * rocket.power)
+	end
+
 	local owner = rocket.owner
 	if owner.Parent ~= Players then
 		return

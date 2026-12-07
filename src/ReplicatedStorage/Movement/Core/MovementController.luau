@@ -589,6 +589,14 @@ function MovementController:FinishDash()
 		return
 	end
 	dash.finished = true
+	if dash.up then
+		-- Up-dash: keep the drift and part of the climb.
+		self.velocity = dash.forward
+		self.vy = dash.upSpeed * (self.config.Dash.UpDash.ExitUpKeep or 0.5)
+		self.dashTimer = 0
+		self.DashEnded:Fire()
+		return
+	end
 	local current = self.velocity
 	local m = current.Magnitude
 	-- If a wall ate part of the dash, keep the same fraction of the exit speed.

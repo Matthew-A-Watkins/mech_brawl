@@ -169,7 +169,7 @@ function WeaponController.new(config, deps)
 	table.insert(
 		self._connections,
 		self.remotes.HitConfirmed.OnClientEvent:Connect(function(damage, zone, killed, humanoid)
-			self.hud:ShowHit(zone == "Head" or zone == "Weak", killed)
+			self.hud:ShowHit(zone == "Head" or zone == "Weak" or zone == "ShieldBreak", killed)
 			self.damageNumbers:Add(humanoid, damage, zone, killed)
 			self:_play(if killed then self.sounds.Kill else self.sounds.HitMarker)
 		end)
@@ -436,8 +436,8 @@ function WeaponController:_meleeTrace(): (RaycastResult?, boolean)
 				if humanoid and humanoid.Parent ~= self.character and humanoid.Health > 0 then
 					return result, true
 				end
-				if result.Instance:GetAttribute("CrystalId") then
-					return result, true -- scrap crystal
+				if result.Instance:GetAttribute("CrystalId") or result.Instance:GetAttribute("WallHealth") then
+					return result, true -- scrap crystal / building wall
 				end
 				worldHit = worldHit or result
 			end
@@ -595,7 +595,11 @@ function WeaponController:_onLocalHit(shotId: number, result: RaycastResult)
 	local humanoid = findHumanoid(result.Instance)
 	if humanoid and humanoid.Parent ~= self.character and humanoid.Health > 0 then
 		self.remotes.Hit:FireServer(shotId, result.Instance, result.Position)
-	elseif result.Instance:GetAttribute("DomeHealth") or result.Instance:GetAttribute("CrystalId") then
+	elseif
+		result.Instance:GetAttribute("DomeHealth")
+		or result.Instance:GetAttribute("CrystalId")
+		or result.Instance:GetAttribute("WallHealth")
+	then
 		self.remotes.Hit:FireServer(shotId, result.Instance, result.Position) -- forcefield dome / scrap crystal
 	end
 end

@@ -7,7 +7,8 @@
 	number is still showing ADD UP, so a spray or a body-then-head combo shows the total
 	you dealt. Each hit pops the number; it fades out WeaponConfig.DamageNumbers.LingerTime
 	after your last hit. Colour: white body, yellow head / mech vent, grey limb, cyan
-	cockpit shield, orange pilot (through the cockpit), red on a kill.
+	cockpit shield, orange pilot (through the cockpit), red on a kill. The hit that
+	cracks a mech's cockpit shield also pops a blue broken-shield symbol.
 
 	Driven only by server-confirmed damage (WeaponServer's HitConfirmed), so the numbers
 	are exactly what the target lost.
@@ -15,6 +16,7 @@
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 
 local DamageNumbers = {}
 DamageNumbers.__index = DamageNumbers
@@ -56,7 +58,7 @@ function DamageNumbers:_colorFor(zone: string, killed: boolean): Color3
 		return C.LimbColor
 	elseif zone == "Weak" then
 		return C.WeakColor
-	elseif zone == "Shield" then
+	elseif zone == "Shield" or zone == "ShieldBreak" then
 		return C.ShieldColor
 	elseif zone == "Pilot" then
 		return C.PilotColor
@@ -121,6 +123,88 @@ function DamageNumbers:Add(humanoid: Instance?, damage: number, zone: string, ki
 	entry.killed = entry.killed or killed
 	entry.label.Text = tostring(math.floor(entry.total + 0.5))
 	entry.label.TextColor3 = self:_colorFor(zone, entry.killed)
+	if zone == "ShieldBreak" then
+		self:_shieldBreak(adornee)
+	end
+end
+
+-- A blue shield badge with a crack through it, popping above the number.
+function DamageNumbers:_shieldBreak(adornee: BasePart)
+	local C = self.config
+	local blue = C.ShieldColor
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "ShieldBreak"
+	gui.Adornee = adornee
+	gui.Size = UDim2.fromOffset(84, 84)
+	gui.StudsOffsetWorldSpace = Vector3.new(0, C.HeightOffset + 4, 0)
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.MaxDistance = math.huge
+
+	local holder = Instance.new("Frame")
+	holder.BackgroundTransparency = 1
+	holder.AnchorPoint = Vector2.new(0.5, 0.5)
+	holder.Position = UDim2.fromScale(0.5, 0.5)
+	holder.Size = UDim2.fromScale(1, 1)
+	holder.Parent = gui
+	local scale = Instance.new("UIScale")
+	scale.Scale = 1.6
+	scale.Parent = holder
+
+	-- Two halves of a shield-shaped badge, split by the crack.
+	local pieces = {}
+	for i, side in { -1, 1 } do
+		local half = Instance.new("Frame")
+		half.BackgroundColor3 = blue
+		half.BackgroundTransparency = 0.35
+		half.BorderSizePixel = 0
+		half.AnchorPoint = Vector2.new(if side < 0 then 1 else 0, 0.5)
+		half.Position = UDim2.new(0.5, side * 2, 0.5, 0)
+		half.Size = UDim2.fromScale(0.42, 0.8)
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0.35, 0)
+		corner.Parent = half
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.new(1, 1, 1)
+		stroke.Thickness = 2
+		stroke.Parent = half
+		half.Parent = holder
+		pieces[i] = half
+	end
+	-- The crack: a white zig-zag down the middle.
+	for k, rotation in { 25, -30, 25 } do
+		local crack = Instance.new("Frame")
+		crack.BackgroundColor3 = Color3.new(1, 1, 1)
+		crack.BorderSizePixel = 0
+		crack.AnchorPoint = Vector2.new(0.5, 0.5)
+		crack.Position = UDim2.fromScale(0.5, 0.25 + (k - 1) * 0.25)
+		crack.Size = UDim2.new(0, 4, 0.3, 0)
+		crack.Rotation = rotation
+		crack.Parent = holder
+		table.insert(pieces, crack)
+	end
+	gui.Parent = self.folder
+
+	TweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	task.delay(0.35, function()
+		-- The halves fall apart and fade.
+		for i, piece in pieces do
+			local goal: { [string]: any } = { BackgroundTransparency = 1 }
+			if i <= 2 then
+				local side = if i == 1 then -1 else 1
+				goal.Position = UDim2.new(0.5, side * 18, 0.65, 0)
+				goal.Rotation = side * 20
+			end
+			TweenService:Create(piece, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), goal):Play()
+			local stroke = piece:FindFirstChildOfClass("UIStroke")
+			if stroke then
+				TweenService:Create(stroke, TweenInfo.new(0.6), { Transparency = 1 }):Play()
+			end
+		end
+	end)
+	task.delay(1.1, function()
+		gui:Destroy()
+	end)
 end
 
 function DamageNumbers:_update()

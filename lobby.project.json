@@ -1,0 +1,56 @@
+{
+  "name": "mech_brawler_lobby",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Movement": {
+        "$path": "src/ReplicatedStorage/Movement"
+      },
+      "Viewmodel": {
+        "$path": "src/ReplicatedStorage/Viewmodel"
+      },
+      "Weapons": {
+        "$path": "src/ReplicatedStorage/Weapons"
+      },
+      "Mechs": {
+        "$path": "src/ReplicatedStorage/Mechs"
+      },
+      "Match": {
+        "$path": "src/ReplicatedStorage/Match"
+      },
+      "Lobby": {
+        "$path": "src/ReplicatedStorage/Lobby"
+      },
+      "PlaceRole": {
+        "$path": "src/Places/Lobby/PlaceRole.luau"
+      }
+    },
+    "ServerScriptService": {
+      "Movement": {
+        "$path": "src/ServerScriptService/Movement"
+      },
+      "TestArena": {
+        "$path": "src/ServerScriptService/TestArena.server.luau"
+      },
+      "Weapons": {
+        "$path": "src/ServerScriptService/Weapons"
+      },
+      "Mechs": {
+        "$path": "src/ServerScriptService/Mechs"
+      },
+      "Match": {
+        "$path": "src/ServerScriptService/Match"
+      },
+      "Lobby": {
+        "$path": "src/ServerScriptService/Lobby"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "MovementClient": {
+          "$path": "src/StarterPlayer/StarterPlayerScripts/MovementClient.client.luau"
+        }
+      }
+    }
+  }
+}

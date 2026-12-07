@@ -63,6 +63,11 @@ local function showEffect(target: Instance, name: string, untilTime: number, bui
 	end)
 end
 
+-- Between matches: forget everything that's burning.
+function StatusService.Reset()
+	table.clear(burning)
+end
+
 function StatusService.Stun(mech: Model, seconds: number)
 	local untilTime = math.max(mech:GetAttribute("StunUntil") or 0, now() + seconds)
 	mech:SetAttribute("StunUntil", untilTime)

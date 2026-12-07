@@ -39,6 +39,11 @@ local WeaponDamage = require(Weapons:WaitForChild("WeaponDamage"))
 local DamageService = require(script.Parent:WaitForChild("DamageService"))
 local MechKit = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Kit"):WaitForChild("MechKit"))
 local SV = Config.Server
+-- Lobby place: nobody fights in the lobby (only in a Studio test match: InMatch).
+local IN_LOBBY_PLACE = require(ReplicatedStorage:WaitForChild("PlaceRole")) == "Lobby"
+local function armed(player: Player): boolean
+	return not IN_LOBBY_PLACE or player:GetAttribute("InMatch") == true
+end
 
 --------------------------------------------------------------------------------
 -- Remotes
@@ -278,6 +283,9 @@ local function fireMounted(player: Player, state, id: string, def, shotId: numbe
 end
 
 FireRemote.OnServerEvent:Connect(function(player: Player, shotId, origin, direction, weaponId)
+	if not armed(player) then
+		return
+	end
 	local state = states[player]
 	if not state then
 		return
@@ -358,6 +366,9 @@ losParams.FilterType = Enum.RaycastFilterType.Exclude
 losParams.RespectCanCollide = true
 
 HitRemote.OnServerEvent:Connect(function(player: Player, shotId, hitPart, hitPosition)
+	if not armed(player) then
+		return
+	end
 	local state = states[player]
 	if not state then
 		return
@@ -382,7 +393,9 @@ HitRemote.OnServerEvent:Connect(function(player: Player, shotId, hitPart, hitPos
 
 	local humanoid = findHumanoid(hitPart)
 	-- Domes and scrap crystals are targets too (no Humanoid).
-	local isDome = hitPart:GetAttribute("DomeHealth") ~= nil or hitPart:GetAttribute("CrystalId") ~= nil
+	-- Domes, scrap crystals and building walls are targets too (no Humanoid).
+	local isWall = hitPart:GetAttribute("WallHealth") ~= nil
+	local isDome = hitPart:GetAttribute("DomeHealth") ~= nil or hitPart:GetAttribute("CrystalId") ~= nil or isWall
 	if not isDome and (not humanoid or humanoid.Health <= 0 or humanoid.Parent == player.Character) then
 		return
 	end
@@ -410,7 +423,7 @@ HitRemote.OnServerEvent:Connect(function(player: Player, shotId, hitPart, hitPos
 	end
 
 	-- Nothing solid in the way (characters don't block; they're the targets).
-	local exclude = { if isDome then (hitPart.Parent :: Instance) else humanoid.Parent }
+	local exclude = { if isWall then hitPart elseif isDome then (hitPart.Parent :: Instance) else humanoid.Parent }
 	for _, other in Players:GetPlayers() do
 		if other.Character then
 			table.insert(exclude, other.Character)
@@ -455,6 +468,9 @@ local function setBeam(mech: Model, on: boolean, endPoint: Vector3?)
 end
 
 BeamRemote.OnServerEvent:Connect(function(player: Player, weaponId, origin, direction, hitPart, hitPosition)
+	if not armed(player) then
+		return
+	end
 	local state = states[player]
 	if not state or typeof(weaponId) ~= "string" then
 		return
@@ -521,7 +537,8 @@ BeamRemote.OnServerEvent:Connect(function(player: Player, weaponId, origin, dire
 	end
 
 	local humanoid = findHumanoid(hitPart)
-	local isDome = hitPart:GetAttribute("DomeHealth") ~= nil or hitPart:GetAttribute("CrystalId") ~= nil
+	local isWall = hitPart:GetAttribute("WallHealth") ~= nil
+	local isDome = hitPart:GetAttribute("DomeHealth") ~= nil or hitPart:GetAttribute("CrystalId") ~= nil or isWall
 	if not isDome and (not humanoid or humanoid.Health <= 0 or humanoid.Parent == player.Character) then
 		m.beamTarget = nil
 		return
@@ -533,7 +550,7 @@ BeamRemote.OnServerEvent:Connect(function(player: Player, weaponId, origin, dire
 		m.beamTarget = nil
 		return
 	end
-	local exclude = { mech, if isDome then (hitPart.Parent :: Instance) else humanoid.Parent }
+	local exclude = { mech, if isWall then hitPart elseif isDome then (hitPart.Parent :: Instance) else humanoid.Parent }
 	for _, other in Players:GetPlayers() do
 		if other.Character then
 			table.insert(exclude, other.Character)
@@ -586,6 +603,9 @@ end)
 -- Knife: the client reports what its slash connected with; the server checks the knife
 -- is out, the swing rate, the reach and line of sight.
 MeleeRemote.OnServerEvent:Connect(function(player: Player, hitPart, hitPosition)
+	if not armed(player) then
+		return
+	end
 	local state = states[player]
 	if not state then
 		return
@@ -615,7 +635,8 @@ MeleeRemote.OnServerEvent:Connect(function(player: Player, hitPart, hitPosition)
 	end
 
 	local humanoid = findHumanoid(hitPart)
-	local isCrystal = hitPart:GetAttribute("CrystalId") ~= nil
+	local isWall = hitPart:GetAttribute("WallHealth") ~= nil
+	local isCrystal = hitPart:GetAttribute("CrystalId") ~= nil or isWall
 	if not isCrystal and (not humanoid or humanoid.Health <= 0 or humanoid.Parent == character) then
 		return
 	end
@@ -637,7 +658,7 @@ MeleeRemote.OnServerEvent:Connect(function(player: Player, hitPart, hitPosition)
 	end
 
 	-- No slashing through walls.
-	local exclude = { if isCrystal then hitPart.Parent :: Instance else humanoid.Parent }
+	local exclude = { if isWall then hitPart elseif isCrystal then hitPart.Parent :: Instance else humanoid.Parent }
 	for _, other in Players:GetPlayers() do
 		if other.Character then
 			table.insert(exclude, other.Character)

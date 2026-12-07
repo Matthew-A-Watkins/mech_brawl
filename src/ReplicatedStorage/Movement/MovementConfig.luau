@@ -197,15 +197,26 @@ Config.Dash = {
 	Duration = 0.16,
 	ExitSpeed = 34, -- Speed you keep after the dash (or your entry speed if that was higher).
 	Cooldown = 3.0, -- Recharge time PER CHARGE.
-	Charges = 1, -- Dashes stored. The meter refills one charge every Cooldown seconds.
+	Charges = 2, -- Dashes stored. The meter refills one charge every Cooldown seconds.
 	RechargeDelay = 0, -- After dashing (or using jets) the meter waits this long before refilling.
 	BufferTime = 0.1, -- Dash pressed slightly before it's legal still fires.
 
 	AllowInAir = true,
-	MaxAirDashes = 1, -- Per airtime (resets on landing).
+	MaxAirDashes = 2, -- Per airtime (resets on landing or touching a wall).
 	LockVertical = true, -- Air dashes fly flat (no gravity during the dash).
 	JumpCancel = true, -- Jump during a grounded dash to end it early and keep momentum.
 	UseInputDirection = true, -- Dash toward WASD input; false = always camera-forward.
+
+	-- Up-dash: dash while looking up (past MinPitch) to launch straight up - for
+	-- scaling buildings. Works from the ground, the air and off a wall run.
+	UpDash = {
+		Enabled = true,
+		MinPitch = 35, -- Degrees above the horizon.
+		Speed = 72, -- Upward speed during the dash...
+		Duration = 0.2, -- ...for this long (~14 studs)...
+		ExitUpKeep = 0.55, -- ...then you carry this much of it (another ~4 studs).
+		ForwardSpeed = 8, -- A little drift toward where you're looking.
+	},
 }
 
 --------------------------------------------------------------------------------
@@ -236,18 +247,25 @@ Config.Stomp = {
 --------------------------------------------------------------------------------
 Config.WallRun = {
 	Enabled = true, -- Jump at a wall while running along it to latch on; jump to kick off, crouch to drop.
-	MinSpeed = 18, -- Horizontal speed needed to latch (sprint is 27).
+	MinSpeed = 16, -- Horizontal speed needed to latch (sprint is 27).
 	MinHeight = 2.5, -- Feet must be at least this high.
-	ProbeDistance = 2.2, -- How far past the body's side a wall can be.
-	MaxAngle = 50, -- Velocity must be within this many degrees of parallel to the wall.
-	MaxTime = 2.5, -- Longest single run.
-	Gravity = 0.15, -- Fraction of gravity while running.
-	MaxFallSpeed = 8, -- Downward speed limit while running.
+	ProbeDistance = 2.6, -- How far past the body's side a wall can be.
+	MaxAngle = 55, -- Velocity must be within this many degrees of parallel to the wall.
+	MaxTime = 3, -- Longest single run.
+	Gravity = 0.08, -- Fraction of gravity at the start of a run...
+	EndGravity = 0.6, -- ...easing up to this by MaxTime, so a run arcs down instead of hanging.
+	MaxFallSpeed = 10, -- Downward speed limit while running.
 	RunSpeed = 30, -- Along-wall speed builds toward this (faster entries keep their speed).
 	Acceleration = 25,
-	JumpOutSpeed = 28, -- Wall jump: push away from the wall...
-	JumpUpVelocity = 45, -- ...and up.
-	ReattachCooldown = 0.4, -- After leaving a wall, can't latch again for this long.
+	EntrySpeedKeep = 0.9, -- Latching at an angle keeps this much of your speed (not just the along-wall part).
+	EntryMaxRise = 14, -- Rising when you latch: keep up to this much upward speed...
+	EntryMaxFall = 2, -- ...falling: slow it to at most this.
+	StickSpeed = 5, -- Gentle pull into the wall so you don't drift off it.
+	LoseGrace = 0.12, -- The wall can drop out of the probe this long (gaps, window frames) before you let go.
+	JumpOutSpeed = 26, -- Wall jump: push away from the wall...
+	JumpUpVelocity = 45, -- ...and up...
+	JumpLookBoost = 10, -- ...plus this much toward where you're looking.
+	ReattachCooldown = 0.3, -- After leaving a wall, can't latch again for this long.
 }
 
 --------------------------------------------------------------------------------

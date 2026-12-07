@@ -17,6 +17,12 @@
       },
       "Match": {
         "$path": "src/ReplicatedStorage/Match"
+      },
+      "Lobby": {
+        "$path": "src/ReplicatedStorage/Lobby"
+      },
+      "PlaceRole": {
+        "$path": "src/Places/Match/PlaceRole.luau"
       }
     },
     "ServerScriptService": {
@@ -34,6 +40,9 @@
       },
       "Match": {
         "$path": "src/ServerScriptService/Match"
+      },
+      "Lobby": {
+        "$path": "src/ServerScriptService/Lobby"
       }
     },
     "StarterPlayer": {

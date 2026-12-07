@@ -87,6 +87,7 @@ end
 function MechAnimator.new(config, getLocalInfo)
 	local self = setmetatable({}, MechAnimator)
 	self.config = config
+	MechAnimator._config = config
 	self.getLocalInfo = getLocalInfo
 	self.rigs = {}
 	self._connections = {}
@@ -192,7 +193,109 @@ function MechAnimator:_buildRig(mech: Model)
 		beamMuzzle = beamMuzzle,
 		beamPart = nil,
 		barrierShown = 0,
+		damage = MechAnimator._damageEffects(mech),
+		nextSparkBurst = 0,
 	}
+end
+
+-- Damage effects (off until the mech is hurt badly enough): sparks thrown from the hull
+-- and both arms with a light flash on every crackle; thick black smoke from the hull and
+-- pelvis; flames once it's critical. Deliberately loud - you should spot a hurt mech.
+function MechAnimator._damageEffects(mech: Model)
+	local hull = mech:FindFirstChild("Hull")
+	if not hull or not hull:IsA("BasePart") then
+		return nil
+	end
+	local scale = mech:GetAttribute("Scale") or 1
+	local function sparksOn(parentPart: BasePart): ParticleEmitter
+		local sparks = Instance.new("ParticleEmitter")
+		sparks.Name = "DamageSparks"
+		sparks.Color = ColorSequence.new(Color3.fromRGB(255, 250, 210), Color3.fromRGB(255, 150, 40))
+		sparks.LightEmission = 1
+		sparks.Brightness = 3
+		sparks.Rate = 18
+		sparks.Lifetime = NumberRange.new(0.3, 0.8)
+		sparks.Speed = NumberRange.new(22, 48)
+		sparks.SpreadAngle = Vector2.new(80, 80)
+		sparks.Acceleration = Vector3.new(0, -70, 0)
+		sparks.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.9 * scale),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		sparks.Squash = NumberSequence.new(-1.5) -- streaks
+		sparks.Shape = Enum.ParticleEmitterShape.Box
+		sparks.ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface
+		sparks.Enabled = false
+		sparks.Parent = parentPart
+		return sparks
+	end
+	local function smokeOn(parentPart: BasePart): ParticleEmitter
+		local smoke = Instance.new("ParticleEmitter")
+		smoke.Name = "DamageSmoke"
+		smoke.Color = ColorSequence.new(Color3.fromRGB(22, 20, 18), Color3.fromRGB(70, 66, 62))
+		smoke.LightInfluence = 0.6
+		smoke.Rate = 25
+		smoke.Lifetime = NumberRange.new(3, 5)
+		smoke.Speed = NumberRange.new(6, 12)
+		smoke.SpreadAngle = Vector2.new(18, 18)
+		smoke.Acceleration = Vector3.new(0, 4, 0)
+		smoke.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 3.5 * scale),
+			NumberSequenceKeypoint.new(1, 16 * scale),
+		})
+		smoke.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.05),
+			NumberSequenceKeypoint.new(0.6, 0.45),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		smoke.RotSpeed = NumberRange.new(-30, 30)
+		smoke.Rotation = NumberRange.new(0, 360)
+		smoke.EmissionDirection = Enum.NormalId.Top
+		smoke.Enabled = false
+		smoke.Parent = parentPart
+		return smoke
+	end
+	local sparks = { sparksOn(hull) }
+	for _, name in { "LeftUpperArm", "RightUpperArm" } do
+		local arm = mech:FindFirstChild(name)
+		if arm and arm:IsA("BasePart") then
+			table.insert(sparks, sparksOn(arm))
+		end
+	end
+	local smokes = { smokeOn(hull) }
+	local pelvis = mech:FindFirstChild("Pelvis")
+	if pelvis and pelvis:IsA("BasePart") then
+		table.insert(smokes, smokeOn(pelvis))
+	end
+	local flames = Instance.new("ParticleEmitter")
+	flames.Name = "DamageFlames"
+	flames.Color = ColorSequence.new(Color3.fromRGB(255, 210, 90), Color3.fromRGB(255, 70, 20))
+	flames.LightEmission = 0.9
+	flames.Rate = 30
+	flames.Lifetime = NumberRange.new(0.3, 0.7)
+	flames.Speed = NumberRange.new(5, 10)
+	flames.SpreadAngle = Vector2.new(25, 25)
+	flames.Size = NumberSequence.new(2.2 * scale, 0)
+	flames.Transparency = NumberSequence.new(0.1, 1)
+	flames.EmissionDirection = Enum.NormalId.Top
+	flames.Enabled = false
+	flames.Parent = hull
+	local flash = Instance.new("PointLight")
+	flash.Name = "DamageFlash"
+	flash.Color = Color3.fromRGB(255, 200, 120)
+	flash.Range = 22 * scale
+	flash.Brightness = 0
+	flash.Parent = hull
+	local crackle = nil
+	local id = MechAnimator._config and MechAnimator._config.MechSounds.DamageCrackle
+	if id and id ~= "" then
+		crackle = Instance.new("Sound")
+		crackle.SoundId = id
+		crackle.RollOffMaxDistance = 250
+		crackle.Volume = 0.8
+		crackle.Parent = hull
+	end
+	return { sparks = sparks, smokes = smokes, flames = flames, flash = flash, crackle = crackle, flashUntil = 0 }
 end
 
 function MechAnimator:_step(dt: number)
@@ -525,6 +628,51 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 		end
 	elseif rig.beamPart and rig.beamPart.Parent then
 		rig.beamPart.Parent = nil
+	end
+
+	-- Battle damage: sparks below SparkBelow health, smoke (+ flames) below SmokeBelow,
+	-- and smoke from the wreck.
+	local damage = rig.damage
+	if damage then
+		local health = mech:GetAttribute("Health") or 0
+		local maxHealth = math.max(mech:GetAttribute("MaxHealth") or 1, 1)
+		local fraction = health / maxHealth
+		local A2 = self.config.MechAnimation
+		local sparkBelow, smokeBelow = A2.SparkBelow or 0.5, A2.SmokeBelow or 0.25
+		local sparking = not destroyed and fraction <= sparkBelow
+		local smoking = destroyed or fraction <= smokeBelow
+		for _, sparks in damage.sparks do
+			if sparks.Enabled ~= sparking then
+				sparks.Enabled = sparking
+			end
+		end
+		for _, smoke in damage.smokes do
+			if smoke.Enabled ~= smoking then
+				smoke.Enabled = smoking
+			end
+			-- Denser the worse it gets.
+			smoke.Rate = if destroyed then 35 else 25 + 25 * (1 - math.clamp(fraction / smokeBelow, 0, 1))
+		end
+		local burning = smoking and not destroyed
+		if damage.flames.Enabled ~= burning then
+			damage.flames.Enabled = burning
+		end
+		-- Crackle: bursts of sparks with a flash of light, more often as health drops.
+		local clock = os.clock()
+		if sparking and clock >= rig.nextSparkBurst then
+			rig.nextSparkBurst = clock + 0.15 + math.random() * (0.25 + fraction * 1.2)
+			local source = damage.sparks[math.random(1, #damage.sparks)]
+			source:Emit(math.random(18, 34))
+			damage.flash.Brightness = 6
+			damage.flashUntil = clock + 0.07
+			if damage.crackle then
+				damage.crackle.PlaybackSpeed = 0.9 + math.random() * 0.3
+				damage.crackle:Play()
+			end
+		end
+		if damage.flash.Brightness > 0 and clock >= damage.flashUntil then
+			damage.flash.Brightness = 0
+		end
 	end
 
 	-- Shield glow fades as it's worn down; gone when broken.

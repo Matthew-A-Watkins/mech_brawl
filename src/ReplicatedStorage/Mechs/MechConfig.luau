@@ -89,6 +89,7 @@ local Config = merge(deepCopy(Base), {
 		LockVertical = true,
 		JumpCancel = true,
 		BufferTime = 0.12,
+		UpDash = { Enabled = false }, -- Mechs have jump jets instead.
 	},
 	Jets = {
 		Enabled = true,
@@ -167,13 +168,14 @@ Config.Mech = {
 	CockpitFrontDot = 0.15, -- A cockpit hit only counts if it comes from in front.
 
 	VentMultiplier = 2.5, -- Weak point on the back.
+	WallDamageMultiplier = 2, -- Punches, slashes and stomps vs building walls (they're built to be smashed).
 
 	-- Spawning (no mech respawn: one mech per life)
 	AutoSpawn = true,
 	SpawnDistance = 18, -- Studs in front of the pilot.
 	AutoBoardOnSpawn = true, -- Start each life climbing into your mech.
 	AutoBoardDelay = 0.6,
-	OnlyOwnerCanBoard = true,
+	OnlyOwnerCanBoard = false, -- Mechs and pilots are separate: anyone can climb into an empty mech (and it's theirs).
 
 	-- Boarding: the mech kneels, the canopy opens, the pilot leaps in.
 	BoardDistance = 18,
@@ -272,6 +274,8 @@ Config.MechAnimation = {
 	BarrelSpinSpeed = 30, -- Radians/s at full spin.
 	CanopyOpenAngle = 80,
 	KneelDrop = 3.2, -- How far the body lowers when kneeling.
+	SparkBelow = 0.5, -- Health fraction: the hull starts sparking...
+	SmokeBelow = 0.25, -- ...and smoking.
 	HeatGlow = Color3.fromRGB(255, 90, 30), -- Barrels glow toward this as the minigun heats.
 
 	-- Punch (degrees): left shoulder pitch / roll and waist twist at each key pose.
@@ -298,6 +302,7 @@ Config.MechSounds = {
 	Special = "", -- any special activating
 	Lock = "", -- Swarm Rockets lock-on
 	Laser = "", -- Sunder Laser fires
+	DamageCrackle = "", -- 3D crackle on a damaged mech's spark bursts (heard by everyone nearby)
 	Board = "",
 	Eject = "",
 	Destroyed = "",

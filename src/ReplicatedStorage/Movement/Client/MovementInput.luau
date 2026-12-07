@@ -122,6 +122,7 @@ function MovementInput:Poll()
 		moveDir = look * rawMove.Y + rightVec * rawMove.X,
 		rawMove = rawMove,
 		lookFlat = look,
+		look = cf.LookVector, -- full camera direction (up-dash checks the pitch)
 		jumpHeld = held(K.Jump),
 		sprintHeld = held(K.Sprint),
 		crouchHeld = held(K.Crouch),

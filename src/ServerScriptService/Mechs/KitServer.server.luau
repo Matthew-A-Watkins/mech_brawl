@@ -201,10 +201,12 @@ MechRemotes.Melee.OnServerEvent:Connect(function(player: Player, profile, origin
 
 	local targets
 	local opts
+	local wallHit -- { box, size } for strong attacks that break building walls
 	if profile == "Punch" then
 		mech:SetAttribute("Punch", (mech:GetAttribute("Punch") or 0) + 1) -- other clients animate it
 		local box, size = boxAhead(origin, look, rise * P.Reach * 0.5, P.Reach, P.Width, P.Height, P.Drop)
 		targets = MechCombat.CollectBox(box, size, exclude)
+		wallHit = { box, size }
 		opts = {
 			mechDamage = P.MechDamage,
 			pilotDamage = P.PilotDamage,
@@ -217,6 +219,7 @@ MechRemotes.Melee.OnServerEvent:Connect(function(player: Player, profile, origin
 		mech:SetAttribute("Swing", (mech:GetAttribute("Swing") or 0) + 1)
 		local box, size = boxAhead(origin, look, rise * Sword.Reach * 0.5, Sword.Reach, Sword.Width, Sword.Height, Sword.Drop)
 		targets = MechCombat.CollectBox(box, size, exclude)
+		wallHit = { box, size }
 		opts = {
 			mechDamage = Sword.MechDamage,
 			pilotDamage = Sword.PilotDamage,
@@ -264,6 +267,10 @@ MechRemotes.Melee.OnServerEvent:Connect(function(player: Player, profile, origin
 	local multiplier = if profile == "Impact" then scale.Movement else scale.Damage
 	opts.mechDamage = (opts.mechDamage or 0) * multiplier
 	opts.pilotDamage = (opts.pilotDamage or 0) * multiplier
+	-- Punches and slashes smash building walls in front of you.
+	if wallHit then
+		DamageService.DamageWallsInBox(wallHit[1], wallHit[2], opts.mechDamage * (MechConfig.Mech.WallDamageMultiplier or 2))
+	end
 
 	local connected = false
 	for target, part in targets do
@@ -331,6 +338,11 @@ MechRemotes.Parry.OnServerEvent:Connect(function(player: Player)
 	lastParry[player] = now
 	mech:SetAttribute("ParryUntil", MechKit.Now() + Sword.Parry.Window + 0.1)
 end)
+
+-- Building wall pieces bursting apart (clients draw the chunks).
+DamageService.OnWallBroken = function(part: BasePart)
+	MechRemotes.Effect:FireAllClients("WallBreak", { cframe = part.CFrame, size = part.Size, color = part.Color })
+end
 
 -- A parried bullet: the shooter takes ReflectMultiplier of it, and everyone sees it bounce.
 local lastDeflectEffect: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any

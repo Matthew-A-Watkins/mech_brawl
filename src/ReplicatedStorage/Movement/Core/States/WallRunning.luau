@@ -4,14 +4,17 @@
 	Location: ReplicatedStorage > Movement > Core > States > WallRunning
 
 	Entered from Airborne when you're moving fast and roughly parallel to a wall beside
-	you (MovementController:FindWallRunWall). While running:
-	  * velocity follows the wall; along-wall speed builds toward WallRun.RunSpeed and
-	    faster entries keep their speed (momentum carries through)
-	  * gravity is reduced, downward speed is capped
-	  * jump kicks you off the wall (out + up, keeping along-wall speed)
-	  * dash leaves the wall in a dash; crouch drops off
-	Ends on the ground, when the wall runs out, after WallRun.MaxTime, when you slow
-	down too much, or when you steer away from the wall.
+	you (MovementController:FindWallRunWall). Tuned to feel smooth rather than snappy:
+	  * latching keeps your speed (EntrySpeedKeep) and turns it along the wall; upward
+	    momentum is kept (up to EntryMaxRise), a fall is caught (to EntryMaxFall)
+	  * along-wall speed builds toward RunSpeed; faster entries keep their speed
+	  * gravity starts very low and eases in (Gravity -> EndGravity), so a run arcs down
+	  * a gentle pull keeps you on the wall; brief gaps (windows, pillars) are forgiven
+	    for LoseGrace seconds
+	  * jump kicks you off: out + up + a push toward where you're looking
+	  * dash leaves the wall in a dash (look up for an up-dash); crouch drops off
+	Ends on the ground, when the wall really runs out, after MaxTime, when you slow down
+	too much, or when you steer away from the wall.
 ]]
 
 local Core = script.Parent.Parent
@@ -23,16 +26,22 @@ local WallRunning = {
 }
 
 function WallRunning.Enter(ctrl, input, _previous)
+	local W = ctrl.config.WallRun
 	local _, normal, side = ctrl:FindWallRunWall(input)
 	ctrl.wallNormal = normal or ctrl.wallNormal or Vector3.xAxis
 	ctrl.wallSide = side or 0
 	ctrl.wallRunTime = 0
-	-- Keep the along-wall part of our momentum; soften any fall so the latch feels grippy.
+	ctrl.wallLostAt = nil
+
+	-- Turn our momentum along the wall without bleeding it.
 	local n = ctrl.wallNormal
-	ctrl.velocity -= n * ctrl.velocity:Dot(n)
-	if ctrl.vy < 0 then
-		ctrl.vy *= 0.25
-	end
+	local entrySpeed = ctrl.velocity.Magnitude
+	local along = ctrl.velocity - n * ctrl.velocity:Dot(n)
+	local speed = math.max(along.Magnitude, entrySpeed * (W.EntrySpeedKeep or 0.9))
+	local dir = if along.Magnitude > 1e-3 then along.Unit else Vector3.new(-n.Z, 0, n.X)
+	ctrl.velocity = dir * speed
+	ctrl.vy = math.clamp(ctrl.vy, -(W.EntryMaxFall or 2), W.EntryMaxRise or 14)
+	ctrl._pendingVy = ctrl.vy
 	ctrl:SetJetting(false)
 	ctrl.airDashesUsed = 0 -- touching a wall refunds air dashes
 end
@@ -51,9 +60,11 @@ function WallRunning.Transition(ctrl, input): string?
 
 	local n = ctrl.wallNormal
 	if ctrl.jumpBuffer > 0 then
-		-- Wall jump: out and up, keeping the speed we had along the wall.
+		-- Wall jump: out, up and toward where you're looking, keeping along-wall speed.
 		ctrl.jumpBuffer = 0
-		ctrl.velocity += n * W.JumpOutSpeed
+		local look = input.lookFlat
+		local lookBoost = if look:Dot(n) > -0.2 then look * (W.JumpLookBoost or 0) else Vector3.zero
+		ctrl.velocity += n * W.JumpOutSpeed + lookBoost
 		ctrl.vy = W.JumpUpVelocity
 		ctrl.jumpLock = ctrl.config.Jump.GroundIgnoreTime
 		ctrl.airTime = 0
@@ -68,24 +79,34 @@ function WallRunning.Transition(ctrl, input): string?
 		return "Airborne"
 	end
 
-	-- Still a wall there? (re-probe toward it; follows gently curving walls)
-	local result = ctrl.body:ProbeWall(-n, W.ProbeDistance + 0.5)
-	if not result or math.abs(result.Normal.Y) > 0.3 then
-		return "Airborne"
+	-- Still a wall there? Re-probe toward it (follows gently curving walls). Short gaps
+	-- are forgiven so window frames and pillars don't knock you off.
+	local result = ctrl.body:ProbeWall(-n, W.ProbeDistance + 1)
+	local lost = not result or math.abs(result.Normal.Y) > 0.3
+	if not lost then
+		local newNormal = Physics.Flatten(result.Normal).Unit
+		if newNormal:Dot(n) < 0.7 then
+			lost = true -- sharp corner
+		else
+			ctrl.wallNormal = newNormal
+			n = newNormal
+			ctrl.wallLostAt = nil
+		end
 	end
-	local newNormal = Physics.Flatten(result.Normal).Unit
-	if newNormal:Dot(n) < 0.8 then
-		return "Airborne" -- sharp corner: let go
+	if lost then
+		ctrl.wallLostAt = ctrl.wallLostAt or ctrl.clock
+		if ctrl.clock - ctrl.wallLostAt > (W.LoseGrace or 0) then
+			return "Airborne"
+		end
 	end
-	ctrl.wallNormal = newNormal
 
 	if ctrl.wallRunTime >= W.MaxTime then
 		return "Airborne"
 	end
-	if ctrl.velocity.Magnitude < W.MinSpeed * 0.6 then
+	if ctrl.velocity.Magnitude < W.MinSpeed * 0.5 then
 		return "Airborne"
 	end
-	if input.moveDir:Dot(newNormal) > 0.5 then
+	if input.moveDir:Dot(n) > 0.6 then
 		return "Airborne" -- steering away from the wall
 	end
 	return nil
@@ -96,7 +117,7 @@ function WallRunning.Move(ctrl, input, dt)
 	local n = ctrl.wallNormal
 	ctrl.wallRunTime += dt
 
-	-- Velocity along the wall only.
+	-- Velocity along the wall.
 	local v = ctrl.velocity - n * ctrl.velocity:Dot(n)
 	local speed = v.Magnitude
 	local dir = if speed > 1e-3 then v / speed else Vector3.new(-n.Z, 0, n.X)
@@ -108,10 +129,15 @@ function WallRunning.Move(ctrl, input, dt)
 	elseif speed < W.RunSpeed then
 		speed = math.min(W.RunSpeed, speed + W.Acceleration * dt)
 	end
-	ctrl.velocity = dir * speed
+	-- A gentle pull into the wall keeps contact (wall clipping removes it if we're touching).
+	ctrl.velocity = dir * speed - n * (W.StickSpeed or 0)
 
-	-- Engine applies full gravity; give most of it back, and cap the slide down the wall.
-	ctrl.vy += ctrl.gravity * (1 - W.Gravity) * dt
+	-- Gravity eases in over the run: hang at first, then arc down.
+	local progress = math.clamp(ctrl.wallRunTime / W.MaxTime, 0, 1)
+	local endGravity = W.EndGravity or W.Gravity
+	local gravityFraction = W.Gravity + (endGravity - W.Gravity) * progress * progress
+	-- The engine applies full gravity; give back the rest, and cap the slide down.
+	ctrl.vy += ctrl.gravity * (1 - gravityFraction) * dt
 	ctrl.vy = math.max(ctrl.vy, -W.MaxFallSpeed)
 end
 

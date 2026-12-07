@@ -132,6 +132,15 @@ function MechClient.new(deps)
 	self.effects = KitEffects.new(KitConfig, self.remotes.Effect)
 	self.kit = KitClient.new({ remotes = self.remotes, camera = self.camera, play = play, effects = self.effects })
 	self.window = LoadoutWindow.new({ remote = self.remotes.SetLoadout, camera = self.camera })
+
+	-- A new match: forget weapon heat, cooldowns and timers from the last one.
+	local matchFolder = ReplicatedStorage:WaitForChild("Match")
+	table.insert(
+		self._connections,
+		matchFolder:GetAttributeChangedSignal("Round"):Connect(function()
+			self:ResetForNewMatch()
+		end)
+	)
 	self.animator = MechAnimator.new(MechConfig, function(mech)
 		return self:_localInfo(mech)
 	end)
@@ -292,6 +301,25 @@ end
 --------------------------------------------------------------------------------
 -- Pilot lifecycle (called by MovementClient)
 --------------------------------------------------------------------------------
+function MechClient:ResetForNewMatch()
+	if self.session then
+		self:_exit(false, false)
+	end
+	for _, gun in self.guns do
+		gun:Detach()
+	end
+	self.guns = {}
+	self.punch = nil
+	self.lastPunch = -math.huge
+	self.kit.localReadyAt = 0
+	self.sword.lastSwing = -math.huge
+	self.sword.lastParry = -math.huge
+	self.boarding = nil
+	self.useHeld = false
+	self.ejectHold = 0
+	self.ejectSent = false
+end
+
 function MechClient:AttachPilot(character: Model, humanoid: Humanoid)
 	self:DetachPilot()
 	self.character = character
@@ -367,20 +395,28 @@ function MechClient:_ownMechNearby(): Model?
 	if not root or not folder then
 		return nil
 	end
+	-- Any empty mech in reach (yours first): pilots and mechs are separate, so you can
+	-- take someone else's.
 	local userId = Players.LocalPlayer.UserId
+	local best, bestScore = nil, math.huge
 	for _, mech in folder:GetChildren() do
 		if
 			mech:GetAttribute("IsMech")
-			and mech:GetAttribute("Owner") == userId
 			and not mech:GetAttribute("Destroyed")
 			and mech:GetAttribute("PilotId") == 0
 			and mech.PrimaryPart
-			and (mech.PrimaryPart.Position - root.Position).Magnitude <= MechConfig.Mech.BoardDistance
+			and (not MechConfig.Mech.OnlyOwnerCanBoard or mech:GetAttribute("Owner") == userId)
 		then
-			return mech
+			local distance = (mech.PrimaryPart.Position - root.Position).Magnitude
+			if distance <= MechConfig.Mech.BoardDistance then
+				local score = distance - (if mech:GetAttribute("Owner") == userId then 1000 else 0) -- prefer your own
+				if score < bestScore then
+					best, bestScore = mech, score
+				end
+			end
 		end
 	end
-	return nil
+	return best
 end
 
 function MechClient:_tryBoard()
@@ -725,7 +761,11 @@ function MechClient:_update(dt: number)
 
 	local s = self.session
 	if not s then
-		self.hud:SetBoardPrompt(self.boarding == nil and self:_ownMechNearby() ~= nil)
+		local nearby = if self.boarding == nil then self:_ownMechNearby() else nil
+		self.hud:SetBoardPrompt(
+			nearby ~= nil,
+			if nearby and nearby:GetAttribute("Owner") ~= Players.LocalPlayer.UserId then "[E]  STEAL MECH" else "[E]  BOARD MECH"
+		)
 		local pilot = self.deps.getPilot()
 		self.kit:UpdateOnFoot(dt, self.character, if pilot and not pilot.paused then pilot.controller else nil)
 		return

@@ -18,6 +18,7 @@ local Workspace = game:GetService("Workspace")
 local MatchConfig = require(ReplicatedStorage:WaitForChild("Match"):WaitForChild("MatchConfig"))
 local Projectiles = require(script.Parent:WaitForChild("Projectiles"))
 local Economy = require(script.Parent:WaitForChild("Economy"))
+local NpcAnimation = require(script.Parent:WaitForChild("NpcAnimation"))
 
 local C = MatchConfig.Creeps
 
@@ -106,6 +107,19 @@ local function spawnCreep()
 	pcall(function()
 		root:SetNetworkOwner(nil)
 	end)
+	NpcAnimation.Attach(humanoid)
+	-- Turning to face a target while standing and shooting: a constraint (smooth), not
+	-- CFrame snaps. Off while walking (the Humanoid turns itself then).
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = root
+	local aim = Instance.new("AlignOrientation")
+	aim.Name = "Aim"
+	aim.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	aim.Attachment0 = attachment
+	aim.MaxTorque = math.huge
+	aim.Responsiveness = 15
+	aim.Enabled = false
+	aim.Parent = root
 	local creep = {
 		model = model,
 		humanoid = humanoid,
@@ -151,6 +165,12 @@ local function think(creep, t: number)
 	end
 
 	if not best then
+		local idleAim = root:FindFirstChild("Aim") :: AlignOrientation?
+		if idleAim and idleAim.Enabled then
+			idleAim.Enabled = false
+			creep.humanoid.AutoRotate = true
+		end
+		creep.chasing = nil
 		if t >= creep.nextWander then
 			creep.nextWander = t + rng:NextNumber(3, 6)
 			local offset = Vector3.new(rng:NextNumber(-14, 14), 0, rng:NextNumber(-14, 14))
@@ -160,12 +180,23 @@ local function think(creep, t: number)
 	end
 
 	local flat = Vector3.new(best.position.X - root.Position.X, 0, best.position.Z - root.Position.Z)
+	local aim = root:FindFirstChild("Aim") :: AlignOrientation?
 	if bestDistance > C.FireRange * 0.8 then
-		creep.humanoid:MoveTo(best.position)
+		if aim then
+			aim.Enabled = false
+		end
+		creep.humanoid.AutoRotate = true
+		if not creep.chasing or (creep.chasing - best.position).Magnitude > 6 then
+			creep.chasing = best.position
+			creep.humanoid:MoveTo(best.position)
+		end
 	else
+		creep.chasing = nil
 		creep.humanoid:Move(Vector3.zero)
-		if flat.Magnitude > 0.1 then
-			root.CFrame = CFrame.lookAt(root.Position, root.Position + flat)
+		if aim and flat.Magnitude > 0.1 then
+			creep.humanoid.AutoRotate = false
+			aim.CFrame = CFrame.lookAt(Vector3.zero, flat)
+			aim.Enabled = true
 		end
 	end
 

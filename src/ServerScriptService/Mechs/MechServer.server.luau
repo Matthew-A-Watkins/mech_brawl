@@ -143,6 +143,9 @@ MechRemotes.Stomp.OnServerEvent:Connect(function(player: Player, position)
 		end
 	end
 
+	-- The slam caves in nearby building walls.
+	DamageService.DamageWallsInRadius(position, S.Radius * 0.6, S.CenterDamage * (M.WallDamageMultiplier or 2))
+
 	for target, part in targets do
 		local center = MechCombat.TargetPosition(target, part)
 		local flat = Vector3.new(center.X - position.X, 0, center.Z - position.Z)

@@ -49,6 +49,9 @@ end
 MechService.Folder = folder
 
 MechService.Destroyed = Instance.new("BindableEvent")
+-- Fired when someone climbs into a mech they didn't own: (mech, oldOwnerId, newOwnerId).
+-- Mechs and pilots are separate: anyone can take an empty mech.
+MechService.Stolen = Instance.new("BindableEvent")
 
 local mechOf: { [number]: Model } = {}
 local boarding: { [Player]: boolean } = {}
@@ -80,14 +83,30 @@ function MechService.Of(ownerId: number): Model?
 	return mech
 end
 
--- Hand a mech to a new owner (a player taking over an AI's base, or the reverse).
+-- Hand a mech to a new owner (a player taking over an AI's base, a stolen mech...).
+-- If the new owner already had a different mech, that one is left ownerless (Owner 0)
+-- for anyone to take.
 function MechService.Transfer(mech: Model, newOwnerId: number)
 	local oldOwner = mech:GetAttribute("Owner") or 0
 	if mechOf[oldOwner] == mech then
 		mechOf[oldOwner] = nil
 	end
+	local previous = mechOf[newOwnerId]
+	if previous and previous ~= mech and previous.Parent then
+		previous:SetAttribute("Owner", 0)
+	end
 	mech:SetAttribute("Owner", newOwnerId)
 	mechOf[newOwnerId] = mech
+end
+
+-- Whoever sits in a mech owns it from then on.
+local function claim(mech: Model, newOwnerId: number)
+	local oldOwner = mech:GetAttribute("Owner") or 0
+	if oldOwner == newOwnerId then
+		return
+	end
+	MechService.Transfer(mech, newOwnerId)
+	MechService.Stolen:Fire(mech, oldOwner, newOwnerId)
 end
 
 function MechService.IsBoarding(player: Player): boolean
@@ -294,6 +313,12 @@ function MechService.Board(player: Player, mech: Model, checkDistance: boolean)
 		end
 		seat:Sit(humanoid) -- welds the pilot in; the client sees SeatPart change and takes over
 		mech:SetAttribute("PilotId", player.UserId)
+		-- An AI's steering constraint would fight the player's controller.
+		local aim = mech.PrimaryPart and mech.PrimaryPart:FindFirstChild("BotAim")
+		if aim then
+			aim:Destroy()
+		end
+		claim(mech, player.UserId)
 		mech:SetAttribute("Kneel", false)
 		MechService.SetNetworkOwner(mech, player)
 		task.delay(0.35, function()
@@ -312,7 +337,27 @@ function MechService.SeatHumanoid(humanoid: Humanoid, mech: Model, ownerId: numb
 	end
 	seat:Sit(humanoid)
 	mech:SetAttribute("PilotId", ownerId)
+	claim(mech, ownerId)
 	return true
+end
+
+-- Between matches: remove every mech (live ones and wrecks) right now and forget all
+-- ownership / boarding state, so the next match starts clean.
+function MechService.Reset()
+	for _, mech in folder:GetChildren() do
+		if mech:IsA("Model") then
+			local seat = mech:FindFirstChild("PilotSeat", true)
+			local weld = seat and seat:FindFirstChild("SeatWeld")
+			if weld then
+				weld:Destroy()
+			end
+		end
+		mech:Destroy()
+	end
+	table.clear(mechOf)
+	table.clear(boarding)
+	table.clear(DamageService.LastCockpitHit)
+	table.clear(DamageService.BotPilots)
 end
 
 Players.PlayerRemoving:Connect(function(player)

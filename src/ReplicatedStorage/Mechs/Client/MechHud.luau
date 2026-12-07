@@ -90,6 +90,15 @@ function MechHud.new(config)
 	label({ Text = "MECH", TextSize = 16, TextColor3 = JETS, Size = UDim2.new(1, 0, 0, 18), TextXAlignment = Enum.TextXAlignment.Left }, status)
 	self.shieldFill = select(2, bar(status, UDim2.fromOffset(0, 24), UDim2.new(1, 0, 0, 8), SHIELD))
 	self.healthFill = select(2, bar(status, UDim2.fromOffset(0, 38), UDim2.new(1, 0, 0, 14), HEALTH))
+	self.hullWarning = label({
+		Text = "",
+		TextSize = 24,
+		Font = Enum.Font.GothamBlack,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 100),
+		Size = UDim2.fromOffset(420, 30),
+		Visible = false,
+	}, gui)
 	self.healthText = label({
 		Position = UDim2.fromOffset(0, 54),
 		Size = UDim2.new(1, 0, 0, 16),
@@ -309,9 +318,13 @@ function MechHud:SetVisible(visible: boolean)
 	self.gui.Enabled = visible
 end
 
-function MechHud:SetBoardPrompt(visible: boolean)
+function MechHud:SetBoardPrompt(visible: boolean, text: string?)
 	if self.promptGui.Enabled ~= visible then
 		self.promptGui.Enabled = visible
+	end
+	local prompt = self.promptGui:FindFirstChildOfClass("TextLabel")
+	if prompt and text and prompt.Text ~= text then
+		prompt.Text = text
 	end
 end
 
@@ -325,7 +338,17 @@ function MechHud:Update(mech: Model, controller, gun, ejectProgress: number, pun
 	local maxShield = math.max(mech:GetAttribute("MaxShield") or 1, 1)
 	local healthFrac = math.clamp(health / maxHealth, 0, 1)
 	self.healthFill.Size = UDim2.fromScale(healthFrac, 1)
-	self.healthFill.BackgroundColor3 = if healthFrac < 0.3 then HEALTH_LOW else HEALTH
+	-- Hull warnings (matching the sparks / smoke everyone else sees).
+	local critical = healthFrac <= (self.config.MechAnimation.SmokeBelow or 0.25)
+	local damaged = healthFrac <= (self.config.MechAnimation.SparkBelow or 0.5)
+	local pulse = (math.sin(os.clock() * (if critical then 10 else 5)) + 1) / 2
+	self.hullWarning.Visible = damaged and health > 0
+	self.hullWarning.Text = if critical then "⚠ HULL CRITICAL" else "HULL DAMAGED"
+	self.hullWarning.TextColor3 = if critical then HEALTH_LOW else HEALTH
+	self.hullWarning.TextTransparency = if critical then pulse * 0.6 else 0.2 + pulse * 0.4
+	self.healthFill.BackgroundColor3 = if critical then HEALTH_LOW:Lerp(WHITE, pulse * 0.5)
+		elseif healthFrac < 0.3 then HEALTH_LOW
+		else HEALTH
 	self.shieldFill.Size = UDim2.fromScale(math.clamp(shield / maxShield, 0, 1), 1)
 	self.healthText.Text = string.format("%d / %d   SHIELD %d", math.floor(health + 0.5), maxHealth, math.floor(shield + 0.5))
 

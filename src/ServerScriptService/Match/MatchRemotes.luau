@@ -14,7 +14,9 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local NAMES = { "Shop", "ShopOpen", "ShopResult", "Scrap", "Dev", "Announce" }
+-- (Ping(): server -> clients, the battle ping - show nearby pilots / grunts.)
+-- (Vote(choice): client -> server after a squad match - "Again" | "Lobby".)
+local NAMES = { "Shop", "ShopOpen", "ShopResult", "Scrap", "Dev", "Announce", "Ping", "Vote" }
 
 local Match = ReplicatedStorage:WaitForChild("Match")
 local folder = Match:FindFirstChild("Remotes")

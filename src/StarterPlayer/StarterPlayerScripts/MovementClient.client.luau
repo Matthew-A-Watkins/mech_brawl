@@ -49,6 +49,7 @@ local ITEMS = {
 local MechClient = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Client"):WaitForChild("MechClient"))
 local MatchFolder = ReplicatedStorage:WaitForChild("Match")
 local MatchConfig = require(MatchFolder:WaitForChild("MatchConfig"))
+local IN_LOBBY_PLACE = require(ReplicatedStorage:WaitForChild("PlaceRole")) == "Lobby"
 
 local player = Players.LocalPlayer
 
@@ -81,6 +82,12 @@ local mechs = MechClient.new({
 		return session
 	end,
 })
+
+-- Lobby UI (pad signs, squad panel) in the lobby place.
+if IN_LOBBY_PLACE then
+	local LobbyHud = require(ReplicatedStorage:WaitForChild("Lobby"):WaitForChild("Client"):WaitForChild("LobbyHud"))
+	LobbyHud.new()
+end
 
 -- Match UI (phase timer, scrap, upgrade bay).
 if MatchConfig.Mode == "Match" then
@@ -157,7 +164,10 @@ local function setup(character: Model)
 	camera:Attach(controller, humanoid)
 	hud:Attach(controller)
 	viewmodel:Attach(controller, character, nil)
-	weapons:Attach(character, controller) -- equips the default slot (knife)
+	-- No weapons in the lobby (except during a Studio test match).
+	if not IN_LOBBY_PLACE or player:GetAttribute("InMatch") then
+		weapons:Attach(character, controller) -- equips the default slot (knife)
+	end
 	mechs:AttachPilot(character, humanoid)
 
 	-- PreSimulation runs right before the physics step: zero input latency, and the

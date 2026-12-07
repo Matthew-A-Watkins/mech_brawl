@@ -35,6 +35,77 @@ local KitConfig = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("
 
 local DamageService = {}
 
+-- Optional hook (KitServer): a building wall piece was destroyed. (part) -> () - for effects.
+DamageService.OnWallBroken = nil :: ((BasePart) -> ())?
+
+--[[
+	Destructible building walls (match map): wall pieces carry WallHealth. Returns true
+	if the piece broke (it's removed). No hit markers / damage numbers for walls.
+]]
+function DamageService.DamageWall(part: BasePart, damage: number): boolean
+	local health = part:GetAttribute("WallHealth")
+	if typeof(health) ~= "number" or damage <= 0 or not part.Parent then
+		return false
+	end
+	-- Grouped pieces (a flight of stairs: steps + ramp) share one health pool.
+	local group = part:GetAttribute("WallGroup")
+	local pieces = { part }
+	if typeof(group) == "string" and part.Parent then
+		pieces = {}
+		for _, sibling in part.Parent:GetChildren() do
+			if sibling:IsA("BasePart") and sibling:GetAttribute("WallGroup") == group then
+				table.insert(pieces, sibling)
+			end
+		end
+	end
+	local remaining = health - damage
+	if remaining > 0 then
+		for _, piece in pieces do
+			piece:SetAttribute("WallHealth", remaining)
+		end
+		return false
+	end
+	for _, piece in pieces do
+		piece:SetAttribute("WallHealth", 0)
+		if DamageService.OnWallBroken and piece.CanQuery then
+			DamageService.OnWallBroken(piece)
+		end
+		piece:Destroy()
+	end
+	return true
+end
+
+-- Every wall piece touching a box / sphere takes `damage` (explosions, mech melee).
+function DamageService.DamageWallsInBox(cframe: CFrame, size: Vector3, damage: number)
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	local map = Workspace:FindFirstChild("MatchMap")
+	if not map then
+		return
+	end
+	params.FilterDescendantsInstances = { map }
+	for _, part in Workspace:GetPartBoundsInBox(cframe, size, params) do
+		if part:GetAttribute("WallHealth") then
+			DamageService.DamageWall(part, damage)
+		end
+	end
+end
+
+function DamageService.DamageWallsInRadius(position: Vector3, radius: number, damage: number)
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	local map = Workspace:FindFirstChild("MatchMap")
+	if not map then
+		return
+	end
+	params.FilterDescendantsInstances = { map }
+	for _, part in Workspace:GetPartBoundsInRadius(position, radius, params) do
+		if part:GetAttribute("WallHealth") then
+			DamageService.DamageWall(part, damage)
+		end
+	end
+end
+
 -- Optional hook set by the match Economy: scrap crystals. (part, attacker, damage) -> result?
 DamageService.OnCrystalHit = nil :: ((BasePart, Player?, number) -> any)?
 
@@ -173,7 +244,9 @@ function DamageService.DamageMech(attacker: Player?, mech: Model, zone: string, 
 		if shield > 0 then
 			local absorbed = math.min(shield, damage)
 			mech:SetAttribute("Shield", shield - absorbed)
-			return { damage = round(absorbed), zone = "Shield", killed = false, humanoid = mechHumanoid }
+			-- "ShieldBreak": this hit cracked the shield (the client shows a break symbol).
+			local zone = if shield - absorbed <= 0 then "ShieldBreak" else "Shield"
+			return { damage = round(absorbed), zone = zone, killed = false, humanoid = mechHumanoid }
 		end
 		local pilot = DamageService.PilotOf(mech)
 		local pilotHumanoid = pilot and pilot.Character and pilot.Character:FindFirstChildOfClass("Humanoid")
@@ -213,6 +286,12 @@ function DamageService.ApplyHit(attacker: Player?, hitPart: BasePart, baseDamage
 
 	-- Base forcefield: soaks everything.
 	if hitPart:GetAttribute("BaseShield") then
+		return nil
+	end
+
+	-- Destructible building wall.
+	if hitPart:GetAttribute("WallHealth") then
+		DamageService.DamageWall(hitPart, baseDamage * (opts.mechMultiplier or 1))
 		return nil
 	end
 

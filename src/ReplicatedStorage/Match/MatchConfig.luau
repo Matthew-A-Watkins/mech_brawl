@@ -48,24 +48,49 @@ MatchConfig.Dev = {
 --------------------------------------------------------------------------------
 MatchConfig.Map = {
 	Origin = Vector3.new(0, 0, 0), -- Ground level at the centre of the city.
-	HalfSize = 820, -- The playable square is 2 x HalfSize across (walled in).
-	BaseDistance = 600, -- From the centre to each base's centre (bases sit on the diagonals).
+	HalfSize = 1000, -- The playable square is 2 x HalfSize across (walled in).
+	BaseDistance = 720, -- From the centre to each base's centre (bases sit on the diagonals).
 	BaseRadius = 70, -- Flat floor inside each base's mountain ring.
 	OpeningWidth = 56, -- The gap in the ring, facing the city.
 	MountainHeight = 150, -- Taller than the mech can jet.
-	-- City: a 6 x 5 grid of blocks with 40-stud streets (room for 1.5x mechs).
-	CityColumns = { -245, -147, -49, 49, 147, 245 },
-	CityRows = { -188, -94, 0, 94, 188 },
-	BlockSize = Vector2.new(58, 54), -- Sidewalk footprint of each block.
-	CityHalfWidth = 274, -- Extent of the blocks (for keeping nature out of the city).
-	CityHalfDepth = 215,
+
+	-- City: a grid of big blocks separated by 40-stud streets (room for 1.5x mechs).
+	-- Blocks are split by 12-stud alleys (pilots only - mechs don't fit).
+	CityBlocks = Vector2.new(5, 4), -- Columns x rows.
+	BlockSize = Vector2.new(124, 104), -- Each block's footprint (sidewalk edge to edge).
+	StreetWidth = 40,
+	AlleyWidth = 12,
+	-- How many blocks of each kind (the rest are commercial buildings).
+	Residential = 1, -- Rows of 1-2 storey houses with yards and a back alley (mostly city, not suburb).
+	Parks = 1,
+	Plazas = 2,
+	ParkingLots = 1,
+	BillboardChance = 0.25, -- Commercial roofs with a billboard.
 	FloorHeight = 12, -- Every storey is walkable: stairs inside, windows to shoot out of.
-	Floors = { 2, 4 }, -- Min / max storeys per building (plus a walkable roof).
+	Floors = { 2, 5 }, -- Min / max storeys per commercial building (plus a walkable roof).
+	HouseFloors = { 1, 2 },
 	DoorWidth = 7, -- Pilots fit through doors; mechs don't.
 	DoorHeight = 9,
-	Trees = 110, -- Out on the plains (plus parks in the city).
-	RockClusters = 45,
-	Hills = 18,
+
+	-- Destructible walls: every building wall piece has health from its area
+	-- (WallHealthPerArea x studs^2, clamped). Shoot, punch, ram, stomp or blow it up.
+	WallHealthPerArea = 4,
+	WallHealthMin = 60,
+	WallHealthMax = 500,
+	StairHealth = 300, -- A whole flight of stairs (it breaks as one).
+	-- (Floors use the same per-area health as walls.)
+
+	-- The city was hit recently (it's still burning):
+	CollapseChance = 0.15, -- Buildings whose top storey collapsed (jagged walls, open to the sky).
+	BlastHoleChance = 0.2, -- Per upper-floor front/back wall: a big blast hole.
+	Craters = 12, -- Scorched craters ringed with rubble in the streets.
+	RubbleHeaps = 30, -- Rubble piles in the streets (cover).
+	SmokeColumns = 7, -- Smoke rising from rooftops.
+	Fires = 9, -- Small fires in the rubble.
+	Atmosphere = true, -- Dusty orange haze and washed-out colours (sets Lighting during a match).
+	Trees = 140, -- Out on the plains (a quarter of them dead; plus parks in the city).
+	RockClusters = 55,
+	Hills = 24,
 	-- Base forcefields: during WAITING / PREP a dome over each base stops every shot
 	-- coming in from outside (you can still walk through it, and shoot out). They drop
 	-- when the battle starts.
@@ -76,7 +101,7 @@ MatchConfig.Map = {
 -- ECONOMY
 --------------------------------------------------------------------------------
 MatchConfig.Economy = {
-	ActiveCrystals = 16, -- Crystals in the town at once (random spots, mostly indoors).
+	ActiveCrystals = 32, -- Crystals in the city at once (random spots, mostly indoors).
 	CrystalHealth = 120,
 	CrystalValue = 40, -- Scrap per crystal, split into shards.
 	ShardsPerCrystal = 4,
@@ -87,6 +112,24 @@ MatchConfig.Economy = {
 	DropScatter = 7, -- Scrap dropped on death spreads this far.
 	CreepBounty = 20, -- Scrap a grunt drops.
 	BankOnEnter = true, -- Carried scrap banks as soon as you enter your base.
+	-- Loose scrap lying around the streets and alleys (on top of the crystals).
+	ScrapPiles = 24, -- Piles on the ground at once...
+	ScrapPileValue = 20, -- ...worth this much each (2 shards)...
+	ScrapPileRefill = 20, -- ...topped back up every this many seconds.
+	-- Hoarding: unspent scrap (carried + banked) makes you a target.
+	GlowAbove = 800, -- Over this you glow (everyone can see you more easily)...
+	RevealAt = 1000, -- ...at this or more you're visible through walls.
+}
+
+--------------------------------------------------------------------------------
+-- BATTLE PING: every Interval seconds of the battle, every grunt and pilot near you
+-- (Radius) flashes a red dot on their chest for Duration seconds - through walls and
+-- through the hull of the mech they're piloting.
+--------------------------------------------------------------------------------
+MatchConfig.Ping = {
+	Interval = 10,
+	Radius = 300,
+	Duration = 0.5,
 }
 
 --------------------------------------------------------------------------------

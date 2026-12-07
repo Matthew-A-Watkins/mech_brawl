@@ -31,6 +31,7 @@ local MechService = require(ServerScriptService:WaitForChild("Mechs"):WaitForChi
 local Projectiles = require(script.Parent:WaitForChild("Projectiles"))
 local Economy = require(script.Parent:WaitForChild("Economy"))
 local Shop = require(script.Parent:WaitForChild("Shop"))
+local NpcAnimation = require(script.Parent:WaitForChild("NpcAnimation"))
 
 local B = MatchConfig.Bots
 
@@ -113,6 +114,7 @@ function Bots:Spawn(cframe: CFrame)
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	humanoid.DisplayName = self.p.name .. " [AI]"
 	humanoid.WalkSpeed = 22
+	NpcAnimation.Attach(humanoid)
 	model:PivotTo(cframe)
 	model.Parent = getFolder()
 	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
@@ -120,6 +122,7 @@ function Bots:Spawn(cframe: CFrame)
 		root:SetNetworkOwner(nil)
 	end)
 	self.character = model
+	model:SetAttribute("Unspent", math.floor(self.p.carried + self.p.banked + 0.5))
 	self.humanoid = humanoid
 	self.waypoints = nil
 	self.mode = if self.api.Phase() == "Battle" then "Board" else "Farm"
@@ -165,13 +168,25 @@ function Bots:_goTo(goal: Vector3, t: number)
 	if not root then
 		return
 	end
-	-- Re-plan when the goal moves a lot or every few seconds.
-	if self.goal and (self.goal - goal).Magnitude < 6 and t < self.nextPath then
-		self:_follow()
-		return
+	-- Close and in plain sight: just walk there (no path, no stutter).
+	if (goal - root.Position).Magnitude < 14 then
+		losParams.FilterDescendantsInstances = { self.character, MechService.Folder }
+		if not Workspace:Raycast(root.Position, goal - root.Position, losParams) then
+			self.waypoints = nil
+			self.goal = goal
+			if not self.lastMoveTo or (self.lastMoveTo - goal).Magnitude > 1 then
+				self.lastMoveTo = goal
+				self.humanoid:MoveTo(goal)
+			end
+			return
+		end
+	end
+	-- Re-plan only when the goal moves a lot, or now and then.
+	if self.goal and (self.goal - goal).Magnitude < 10 and t < self.nextPath and self.waypoints then
+		return -- the Heartbeat keeps following the current path
 	end
 	self.goal = goal
-	self.nextPath = t + 3
+	self.nextPath = t + 4
 	self.pathToken += 1
 	local token = self.pathToken
 	local start = root.Position
@@ -183,16 +198,42 @@ function Bots:_goTo(goal: Vector3, t: number)
 		if token ~= self.pathToken then
 			return
 		end
+		local waypoints
 		if ok and path.Status == Enum.PathStatus.Success then
-			self.waypoints = path:GetWaypoints()
-			self.waypointIndex = 2
+			waypoints = path:GetWaypoints()
 		else
-			self.waypoints = { { Position = goal, Action = Enum.PathWaypointAction.Walk } }
-			self.waypointIndex = 1
+			waypoints = { { Position = goal, Action = Enum.PathWaypointAction.Walk } }
 		end
+		-- The bot kept walking while the path was computed: start from the waypoint
+		-- nearest to where it is NOW (not back at the beginning), then the next one.
+		local here = self:_root()
+		local index = 1
+		if here then
+			local best = math.huge
+			for i, waypoint in waypoints do
+				local d = flat(waypoint.Position - here.Position).Magnitude
+				if d < best then
+					best, index = d, i
+				end
+			end
+			if best < 4 then
+				index += 1
+			end
+		end
+		self.waypoints = waypoints
+		self.waypointIndex = math.min(index, #waypoints)
+		self.lastMoveTo = nil
 		self:_follow()
 	end)
-	self:_follow()
+end
+
+-- Stand still (and forget the path, so walking resumes cleanly afterwards).
+function Bots:_stop()
+	if self.humanoid then
+		self.humanoid:Move(Vector3.zero)
+	end
+	self.waypoints = nil
+	self.lastMoveTo = nil
 end
 
 function Bots:_follow()
@@ -205,17 +246,25 @@ function Bots:_follow()
 	if not waypoint then
 		return
 	end
-	if flat(waypoint.Position - root.Position).Magnitude < 3.5 then
+	-- Advance a little early so the walk flows from one waypoint into the next.
+	while waypoint and flat(waypoint.Position - root.Position).Magnitude < 4 do
 		self.waypointIndex += 1
 		waypoint = waypoints[self.waypointIndex]
-		if not waypoint then
-			return
-		end
+	end
+	if not waypoint then
+		self.waypoints = nil
+		return
 	end
 	if waypoint.Action == Enum.PathWaypointAction.Jump then
 		self.humanoid.Jump = true
 	end
-	self.humanoid:MoveTo(waypoint.Position)
+	-- (MoveTo gives up after 8s, so re-issue it now and then.)
+	local now = os.clock()
+	if self.lastMoveTo ~= waypoint.Position or now - (self.lastMoveAt or 0) > 4 then
+		self.lastMoveTo = waypoint.Position
+		self.lastMoveAt = now
+		self.humanoid:MoveTo(waypoint.Position)
+	end
 end
 
 --------------------------------------------------------------------------------
@@ -308,7 +357,7 @@ function Bots:_prep(t: number, root: BasePart)
 
 	if self.mode == "Shop" then
 		if self.api.InBase(p, root.Position) then
-			self.humanoid:Move(Vector3.zero)
+			self:_stop()
 			self:_shop(t)
 		else
 			self:_goTo(base.spawn.Position, t)
@@ -361,7 +410,7 @@ function Bots:_prep(t: number, root: BasePart)
 	local blocked = Workspace:Raycast(eye, target - eye, losParams)
 	local clear = blocked == nil or blocked.Instance:GetAttribute("CrystalId") == nearest.id
 	if nearestDistance <= B.HarvestRange + 4 and clear then
-		self.humanoid:Move(Vector3.zero)
+		self:_stop()
 		Economy.DamageCrystal(nearest.id, B.HarvestDamagePerSecond * B.ThinkInterval)
 		if t >= self.nextShot then
 			self.nextShot = t + 0.3
@@ -399,6 +448,28 @@ function Bots:_battle(t: number, root: BasePart)
 		return
 	end
 
+	-- No mech (wrecked or stolen): go and take the nearest empty one.
+	local free, freeDistance = nil, 260
+	for _, other in MechService.Folder:GetChildren() do
+		local otherRoot = other:IsA("Model") and other.PrimaryPart
+		if otherRoot and not other:GetAttribute("Destroyed") and other:GetAttribute("PilotId") == 0 then
+			local d = (otherRoot.Position - root.Position).Magnitude
+			if d < freeDistance then
+				free, freeDistance = other, d
+			end
+		end
+	end
+	if free then
+		if freeDistance <= 14 * (free:GetAttribute("Scale") or 1) then
+			if MechService.SeatHumanoid(self.humanoid, free, ownerId) then
+				self.api.RegisterBotPilot(free, self.humanoid)
+			end
+		else
+			self:_goTo(free.PrimaryPart.Position, t)
+		end
+		return
+	end
+
 	-- No mech: fight on foot.
 	if self.humanoid.Sit then
 		self.humanoid.Sit = false -- thrown clear of a wrecked mech
@@ -410,7 +481,7 @@ function Bots:_battle(t: number, root: BasePart)
 	if distance > 50 then
 		self:_goTo(enemy.position, t)
 	else
-		self.humanoid:Move(Vector3.zero)
+		self:_stop()
 	end
 	local eye = root.Position + Vector3.new(0, 1.5, 0)
 	if t >= self.nextShot and self:_visible(eye, enemy) then
@@ -450,7 +521,23 @@ function Bots:_drive(t: number, mech: Model)
 		move = (Vector3.new(-dir.Z, 0, dir.X) * side + dir * (if distance > 60 then 0.4 else -0.3)).Unit
 	end
 	mechHumanoid:Move(move)
-	mechRoot.CFrame = CFrame.lookAt(mechRoot.Position, mechRoot.Position + dir)
+	-- Turn smoothly toward the target (a constraint, not a CFrame snap).
+	local align = mechRoot:FindFirstChild("BotAim") :: AlignOrientation?
+	if not align then
+		local attachment = Instance.new("Attachment")
+		attachment.Name = "BotAimAttachment"
+		attachment.Parent = mechRoot
+		local newAlign = Instance.new("AlignOrientation")
+		newAlign.Name = "BotAim"
+		newAlign.Mode = Enum.OrientationAlignmentMode.OneAttachment
+		newAlign.Attachment0 = attachment
+		newAlign.MaxTorque = math.huge
+		newAlign.Responsiveness = 12
+		newAlign.PrimaryAxisOnly = false
+		newAlign.Parent = mechRoot
+		align = newAlign
+	end
+	(align :: AlignOrientation).CFrame = CFrame.lookAt(Vector3.zero, dir)
 
 	local dashing = t < self.dashUntil
 	if not dashing and rng:NextNumber() < B.DashChance * B.ThinkInterval then
@@ -481,6 +568,10 @@ end
 RunService.Heartbeat:Connect(function(dt)
 	local t = os.clock()
 	for bot in bots do
+		-- Follow the current path every frame (smooth), think every ThinkInterval.
+		if bot.waypoints and bot.humanoid and bot.humanoid.Health > 0 and not bot.humanoid.SeatPart then
+			bot:_follow()
+		end
 		bot.thinkTimer -= dt
 		if bot.thinkTimer > 0 then
 			continue

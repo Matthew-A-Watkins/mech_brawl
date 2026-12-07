@@ -13,6 +13,7 @@
 	  Deflect              a parried bolt flying back
 	  BarrierBreak         shards where a barrier shattered
 	  Bolt / BoltHit       slow server lasers (base turrets, grunts, AI)
+	  WallBreak            a destroyed building wall piece bursting into chunks + dust
 	Everything is local, anchored, non-queryable and cleaned up after itself.
 ]]
 
@@ -198,6 +199,10 @@ function KitEffects:Play(kind: string, payload)
 				self:Burst(payload.position, 1.6, bolt.color, 0.15)
 			end
 		end
+	elseif kind == "WallBreak" then
+		if typeof(payload.cframe) == "CFrame" and typeof(payload.size) == "Vector3" then
+			self:WallBreak(payload.cframe, payload.size, if typeof(payload.color) == "Color3" then payload.color else Color3.fromRGB(150, 140, 125))
+		end
 	elseif kind == "BarrierBreak" then
 		local mech = payload.mech
 		local barrier = typeof(mech) == "Instance" and mech:FindFirstChild("Barrier", true)
@@ -214,6 +219,35 @@ function KitEffects:Play(kind: string, payload)
 			end
 		end
 	end
+end
+
+function KitEffects:WallBreak(cframe: CFrame, size: Vector3, color: Color3)
+	local count = math.clamp(math.floor(size.X * size.Y / 12), 4, 12)
+	for _ = 1, count do
+		local chunk = Vector3.new(math.random() * 1.6 + 0.6, math.random() * 1.2 + 0.5, math.random() * 1.2 + 0.4)
+		local start = cframe * CFrame.new((math.random() - 0.5) * size.X, (math.random() - 0.5) * size.Y, 0)
+		local piece = self:_part({
+			Size = chunk,
+			CFrame = start * CFrame.Angles(math.random() * 3, math.random() * 3, 0),
+			Color = color,
+			Material = Enum.Material.Concrete,
+			Transparency = 0,
+		})
+		local fling = Vector3.new((math.random() - 0.5) * 8, -math.random() * 6 - 2, (math.random() - 0.5) * 8)
+		self:_fade(piece, 0.9, {
+			CFrame = start * CFrame.new(fling) * CFrame.Angles(math.random() * 6, math.random() * 6, 0),
+		})
+	end
+	-- A puff of dust.
+	local dust = self:_part({
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * 2,
+		CFrame = cframe,
+		Color = Color3.fromRGB(170, 160, 145),
+		Material = Enum.Material.SmoothPlastic,
+		Transparency = 0.4,
+	})
+	self:_fade(dust, 0.7, { Size = Vector3.one * math.max(size.X, size.Y) * 1.2 })
 end
 
 function KitEffects:Blink(from, to)

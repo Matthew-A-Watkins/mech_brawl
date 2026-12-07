@@ -19,7 +19,19 @@
 	  * Dying drops all the scrap you carry.
 
 	State for clients: attributes on ReplicatedStorage.Match (Phase, PhaseEndsAt,
-	Winner) and on each player (Slot, Carried, Banked, Eliminated, Kit*).
+	Winner, CanVote, VotesAgain, VotesNeeded) and on each player (Slot, Carried,
+	Banked, Eliminated, InMatch, Kit*).
+
+	Modes:
+	  Auto   (match place opened directly / no squad data): matches loop with whoever
+	         is on the server.
+	  Squad  (match place reached by teleport from the lobby): only the squad in the
+	         TeleportData plays (AI fill if the host chose it). After the results there's
+	         a play-again vote: if every squad member votes Again, a new match starts;
+	         otherwise everyone goes back to the lobby place.
+	  Studio (inside the lobby place, Studio only): idle until the lobby launches a
+	         squad (LobbyBridge), then runs that match on the same server and hands the
+	         players back to the lobby afterwards.
 ]]
 
 local Players = game:GetService("Players")
@@ -33,12 +45,22 @@ local MatchConfig = require(MatchFolder:WaitForChild("MatchConfig"))
 if MatchConfig.Mode ~= "Match" then
 	return
 end
+local PlaceRole = require(ReplicatedStorage:WaitForChild("PlaceRole"))
+local LobbyConfig = require(ReplicatedStorage:WaitForChild("Lobby"):WaitForChild("LobbyConfig"))
+-- In the lobby place, matches only run here in Studio (live: a reserved match server).
+local HOSTED = PlaceRole == "Lobby"
+if HOSTED and not (RunService:IsStudio() or LobbyConfig.MatchPlaceId == 0) then
+	return
+end
+local TeleportService = game:GetService("TeleportService")
+local LobbyBridge = if HOSTED then require(ServerScriptService:WaitForChild("Lobby"):WaitForChild("LobbyBridge")) else nil
 
 local MechKit = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Kit"):WaitForChild("MechKit"))
 local DamageService = require(ServerScriptService:WaitForChild("Weapons"):WaitForChild("DamageService"))
 local SpeedSanity = require(ServerScriptService:WaitForChild("Movement"):WaitForChild("SpeedSanity"))
 local MechService = require(ServerScriptService:WaitForChild("Mechs"):WaitForChild("MechService"))
 local MechRemotes = require(ServerScriptService.Mechs:WaitForChild("MechRemotes"))
+local StatusService = require(ServerScriptService.Mechs:WaitForChild("StatusService"))
 local MapBuilder = require(script.Parent:WaitForChild("MapBuilder"))
 local MatchRemotes = require(script.Parent:WaitForChild("MatchRemotes"))
 local Economy = require(script.Parent:WaitForChild("Economy"))
@@ -51,11 +73,16 @@ local Bots = require(script.Parent:WaitForChild("Bots"))
 local P = MatchConfig.Phases
 local E = MatchConfig.Economy
 
-Players.CharacterAutoLoads = false
+if not HOSTED then
+	Players.CharacterAutoLoads = false
+end
 
 local participants: { [number]: any } = {} -- [slot] = participant
 local layout = nil
-local phase = "Waiting"
+local phase = if HOSTED then "Idle" else "Waiting"
+-- The squad this server plays for (Squad / Studio modes): { ids = { userId }, hostId, fillAI, firstSeen }
+local squad = nil
+local votes: { [Player]: boolean } = {}
 local phaseEndsAt = 0
 local round = 0
 
@@ -129,7 +156,13 @@ end
 
 local function sync(p)
 	local player = p.player
+	-- Unspent scrap (carried + banked): hoarders glow / show through walls (MatchHud).
+	local unspent = math.floor(p.carried + p.banked + 0.5)
+	if p.bot and p.bot.character then
+		p.bot.character:SetAttribute("Unspent", unspent)
+	end
 	if player then
+		player:SetAttribute("Unspent", unspent)
 		player:SetAttribute("Slot", p.slot)
 		player:SetAttribute("Carried", math.floor(p.carried + 0.5))
 		player:SetAttribute("Banked", math.floor(p.banked + 0.5))
@@ -167,7 +200,30 @@ local function newParticipant(slot: number, player: Player?)
 		eliminated = false,
 	}
 	participants[slot] = p
+	if player then
+		player:SetAttribute("InMatch", true)
+		player:SetAttribute("Launching", nil)
+	end
 	return p
+end
+
+local function inSquad(player: Player): boolean
+	return squad ~= nil and table.find(squad.ids, player.UserId) ~= nil
+end
+
+-- Squad members on this server right now, in squad order.
+local function squadPlayers(): { Player }
+	local list = {}
+	if not squad then
+		return list
+	end
+	for _, id in squad.ids do
+		local player = Players:GetPlayerByUserId(id)
+		if player then
+			table.insert(list, player)
+		end
+	end
+	return list
 end
 
 --------------------------------------------------------------------------------
@@ -251,9 +307,10 @@ local function eliminate(p, reason: string?)
 		return
 	end
 	p.eliminated = true
+	-- Their mech stays: it's anyone's for the taking now.
 	local mech = mechOf(p)
-	if mech then
-		MechService.Destroy(mech, true)
+	if mech and mech:GetAttribute("PilotId") == ownerId(p) then
+		MechService.Unseat(p.player, mech)
 	end
 	if p.bot then
 		p.bot:Destroy()
@@ -276,6 +333,13 @@ local function spawnPilot(p)
 end
 
 local function onPilotDied(p, where: Vector3?)
+	-- A pilot who dies in a mech leaves it empty (players are unseated by MechServer;
+	-- AI pilots aren't Players, so release them here).
+	local mech = mechOf(p)
+	if mech and mech:GetAttribute("PilotId") == ownerId(p) and not p.player then
+		MechService.Unseat(nil, mech)
+		DamageService.BotPilots[mech] = nil
+	end
 	if where then
 		Economy.DropCarried(p, where)
 	else
@@ -323,7 +387,7 @@ function api._purchase(p, action, category, optionId)
 		return false, "The shop is closed"
 	end
 	if not mechOf(p) then
-		return false, "Your mech was destroyed - nothing to upgrade"
+		return false, "You don't have a mech - find one (or steal one)"
 	end
 	local where = position(p)
 	if not where or not inBase(p, where) then
@@ -386,11 +450,9 @@ local function cleanup()
 			p.bot = nil
 		end
 	end
-	for _, mech in MechService.Folder:GetChildren() do
-		if mech:IsA("Model") then
-			MechService.Destroy(mech, false)
-		end
-	end
+	-- Every mech goes (wrecks included), with all mech state.
+	MechService.Reset()
+	StatusService.Reset()
 	table.clear(participants)
 	for _, player in Players:GetPlayers() do
 		player:SetAttribute("Slot", nil)
@@ -400,21 +462,23 @@ end
 
 local function startMatch()
 	round += 1
+	MatchFolder:SetAttribute("Round", round) -- clients reset their mech-side state on this
 	layout = MapBuilder.Build()
 	for _, base in layout.bases do
 		hookTerminal(base)
 	end
 
-	-- Players first (in join order), then AI in the empty slots.
+	-- Players first (the squad, or everyone here), then AI in the empty slots.
 	local slot = 0
-	for _, player in Players:GetPlayers() do
+	for _, player in (if squad then squadPlayers() else Players:GetPlayers()) do
 		if slot < MatchConfig.Slots then
 			slot += 1
 			newParticipant(slot, player)
 		end
 	end
+	local fillAI = MatchConfig.Bots.Enabled and (squad == nil or squad.fillAI ~= false)
 	for s = 1, MatchConfig.Slots do
-		if not participants[s] and MatchConfig.Bots.Enabled then
+		if not participants[s] and fillAI then
 			local p = newParticipant(s, nil)
 			p.bot = Bots.Create(p, api)
 		end
@@ -425,7 +489,12 @@ local function startMatch()
 		MechService.Spawn(ownerId(p), base.mechSpot, p.loadout, p.name .. "'s Mech")
 		sync(p)
 	end
-	Economy.Start(layout.crystalSpots)
+	-- Loose scrap piles lie outside building doors (streets and alleys).
+	local scrapSpots = {}
+	for _, door in layout.doors do
+		table.insert(scrapSpots, door.outside)
+	end
+	Economy.Start(layout.crystalSpots, scrapSpots)
 	Turrets.Start(layout, api)
 	Creeps.Start(layout.doors, api)
 	MatchFolder:SetAttribute("Winner", "")
@@ -434,10 +503,11 @@ local function startMatch()
 		spawnPilot(p)
 	end
 	for _, player in Players:GetPlayers() do
-		if not participantOf(player) then
+		if not participantOf(player) and not HOSTED then
 			player:SetAttribute("Eliminated", true) -- spectating this one
 		end
 	end
+	MatchFolder:SetAttribute("CanVote", false)
 	announce("PREP - farm scrap, bank it, upgrade your mech", Color3.fromRGB(110, 255, 220))
 end
 
@@ -481,8 +551,60 @@ endMatch = function(winner)
 	end
 	local name = if winner then winner.name else "Nobody"
 	MatchFolder:SetAttribute("Winner", name)
-	setPhase("Ended", P.EndTime)
+	-- Squad / Studio: results + a play-again vote.
+	table.clear(votes)
+	MatchFolder:SetAttribute("CanVote", squad ~= nil)
+	MatchFolder:SetAttribute("VotesAgain", 0)
+	MatchFolder:SetAttribute("VotesNeeded", #squadPlayers())
+	setPhase("Ended", if squad then LobbyConfig.ResultsTime else P.EndTime)
 	announce(name .. " wins!", Color3.fromRGB(255, 230, 120))
+end
+
+-- Send players back to the lobby (teleport, or in Studio hand them to LobbyServer).
+local function returnToLobby(players: { Player })
+	if #players == 0 then
+		return
+	end
+	for _, player in players do
+		player:SetAttribute("InMatch", nil)
+		player:SetAttribute("Slot", nil)
+		player:SetAttribute("Eliminated", nil)
+	end
+	if HOSTED then
+		if LobbyBridge then
+			LobbyBridge.MatchFinished:Fire(players)
+		end
+		return
+	end
+	if LobbyConfig.LobbyPlaceId == 0 then
+		return -- nowhere to go (unpublished): they stay and spectate
+	end
+	task.spawn(function()
+		for attempt = 1, 3 do
+			local ok, err = pcall(function()
+				TeleportService:TeleportAsync(LobbyConfig.LobbyPlaceId, players)
+			end)
+			if ok then
+				return
+			end
+			warn("[Match] back-to-lobby teleport failed:", err)
+			task.wait(attempt * 2)
+		end
+	end)
+end
+
+-- Has every squad member still here voted to play again?
+local function everyoneAgain(): boolean
+	local present = squadPlayers()
+	if #present == 0 then
+		return false
+	end
+	for _, player in present do
+		if not votes[player] then
+			return false
+		end
+	end
+	return true
 end
 
 local function advance()
@@ -493,9 +615,43 @@ local function advance()
 	elseif phase == "Battle" then
 		endMatch(nil)
 	elseif phase == "Ended" then
-		cleanup()
-		setPhase("Waiting", 1)
+		if not squad then
+			cleanup()
+			setPhase("Waiting", 1)
+		elseif everyoneAgain() then
+			-- Same squad, new match.
+			cleanup()
+			squad.firstSeen = os.clock()
+			setPhase("Waiting", 1)
+		else
+			local present = squadPlayers()
+			cleanup()
+			returnToLobby(present)
+			if HOSTED then
+				MapBuilder.Clear()
+				squad = nil
+				if LobbyBridge then
+					LobbyBridge.Busy = false
+				end
+				Players.CharacterAutoLoads = true
+				setPhase("Idle", 1e6)
+			else
+				setPhase("Waiting", 1e6) -- the server empties and closes
+			end
+		end
 	end
+end
+
+-- Waiting for the squad: start once everyone is here (or after PartyWaitTime).
+local function squadReady(): boolean
+	if not squad then
+		return #Players:GetPlayers() > 0 -- (don't start an empty server)
+	end
+	local present = #squadPlayers()
+	if present == 0 then
+		return false
+	end
+	return present >= #squad.ids or os.clock() - squad.firstSeen >= LobbyConfig.PartyWaitTime
 end
 
 --------------------------------------------------------------------------------
@@ -505,6 +661,28 @@ local function onPlayerAdded(player: Player)
 	player.CharacterAdded:Connect(function(character)
 		task.spawn(onCharacter, player, character)
 	end)
+	if HOSTED then
+		return -- lobby players; the lobby squad comes through LobbyBridge
+	end
+	-- Squad mode: the squad list arrives with the teleport.
+	local joinData = player:GetJoinData()
+	local data = joinData and joinData.TeleportData
+	if not squad and typeof(data) == "table" and typeof(data.party) == "table" then
+		local ids = {}
+		for _, id in data.party do
+			if typeof(id) == "number" then
+				table.insert(ids, id)
+			end
+		end
+		squad = { ids = ids, hostId = data.host, fillAI = data.fillAI ~= false, firstSeen = os.clock() }
+	end
+	if squad and not inSquad(player) then
+		-- Not part of this squad: back to the lobby.
+		player:SetAttribute("Eliminated", true)
+		returnToLobby({ player })
+		return
+	end
+	-- (A squad member arriving late during prep takes over an AI's slot below.)
 	if phase == "Prep" then
 		-- Take over an AI's slot (its base, mech and scrap) if there is one.
 		for _, p in participants do
@@ -563,7 +741,9 @@ MatchRemotes.Dev.OnServerEvent:Connect(function(player: Player, action)
 		return
 	end
 	if action == "Skip" then
-		advance()
+		if phase ~= "Idle" then
+			advance()
+		end
 	elseif action == "Scrap" then
 		local p = participantOf(player)
 		if p then
@@ -577,15 +757,81 @@ end)
 -- Tick: phase timer, pickups, banking
 --------------------------------------------------------------------------------
 local collectTimer = 0
-setPhase("Waiting", P.WaitTime)
+local pingCount = 0
+setPhase(phase, if HOSTED then 1e6 else P.WaitTime)
+
+-- Play-again vote (Squad / Studio): "Again" or "Lobby" (leave right now).
+MatchRemotes.Vote.OnServerEvent:Connect(function(player: Player, choice)
+	if phase ~= "Ended" or not squad or not inSquad(player) then
+		return
+	end
+	if choice == "Again" then
+		votes[player] = true
+	elseif choice == "Lobby" then
+		votes[player] = nil
+		local p = participantOf(player)
+		if p then
+			p.player = nil
+		end
+		returnToLobby({ player })
+		local index = table.find(squad.ids, player.UserId)
+		if index then
+			table.remove(squad.ids, index)
+		end
+	end
+	local again = 0
+	for voter in votes do
+		if voter.Parent == Players then
+			again += 1
+		end
+	end
+	MatchFolder:SetAttribute("VotesAgain", again)
+	MatchFolder:SetAttribute("VotesNeeded", #squadPlayers())
+	if everyoneAgain() then
+		phaseEndsAt = now() -- everyone's in: go now
+	end
+end)
+
+-- Studio: the lobby launched a squad on this server.
+if HOSTED and LobbyBridge then
+	LobbyBridge.StartMatch.Event:Connect(function(request)
+		if squad then
+			return
+		end
+		LobbyBridge.Busy = true
+		local ids = {}
+		for _, player in request.players do
+			table.insert(ids, player.UserId)
+		end
+		squad = { ids = ids, hostId = request.hostId, fillAI = request.fillAI ~= false, firstSeen = os.clock() }
+		Players.CharacterAutoLoads = false
+		setPhase("Waiting", 0.5)
+	end)
+end
 
 RunService.Heartbeat:Connect(function(dt)
 	if now() >= phaseEndsAt then
-		advance()
+		if phase == "Waiting" and not squadReady() then
+			phaseEndsAt = now() + 0.5 -- keep waiting for the squad
+		elseif phase ~= "Idle" then
+			advance()
+		end
 	end
 	if phase ~= "Prep" and phase ~= "Battle" then
 		return
 	end
+	-- Battle ping: every Ping.Interval seconds, clients flash nearby pilots and grunts.
+	if phase == "Battle" then
+		local elapsed = P.BattleTime - (phaseEndsAt - now())
+		local count = math.floor(elapsed / MatchConfig.Ping.Interval)
+		if count > pingCount then
+			pingCount = count
+			MatchRemotes.Ping:FireAllClients()
+		end
+	else
+		pingCount = 0
+	end
+
 	collectTimer += dt
 	if collectTimer < 0.1 then
 		return
@@ -626,6 +872,32 @@ MechService.Destroyed.Event:Connect(function(mech: Model, owner: number)
 		if ownerId(p) == owner and p.player then
 			MechRemotes.Effect:FireClient(p.player, "MechLost", {})
 		end
+	end
+end)
+
+-- Stolen mechs: the kit (and its stars) goes with the mech.
+MechService.Stolen.Event:Connect(function(mech: Model, oldOwner: number, newOwner: number)
+	local thief, victim
+	for _, p in participants do
+		if ownerId(p) == newOwner then
+			thief = p
+		elseif ownerId(p) == oldOwner then
+			victim = p
+		end
+	end
+	if thief then
+		thief.loadout = MechKit.Read(mech)
+		sync(thief)
+	end
+	if victim then
+		victim.loadout = MechKit.Default()
+		sync(victim)
+	end
+	if thief and phase ~= "Waiting" then
+		announce(
+			if victim then string.format("%s stole %s's mech!", thief.name, victim.name) else string.format("%s claimed a mech", thief.name),
+			Color3.fromRGB(255, 200, 80)
+		)
 	end
 end)
 

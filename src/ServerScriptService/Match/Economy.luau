@@ -175,7 +175,8 @@ end
 -- Shards
 --------------------------------------------------------------------------------
 -- Scatter `total` scrap in `count` shards around `position` (`scatter` studs).
-function Economy.Drop(position: Vector3, total: number, count: number?, scatter: number?)
+-- `pile`: loose scrap that stays until it's picked up (no lifetime).
+function Economy.Drop(position: Vector3, total: number, count: number?, scatter: number?, pile: boolean?)
 	if total <= 0 then
 		return
 	end
@@ -202,14 +203,19 @@ function Economy.Drop(position: Vector3, total: number, count: number?, scatter:
 		shard.Material = Enum.Material.Neon
 		shard.Color = SHARD_COLOR
 		shard:SetAttribute("Value", value)
+		if pile then
+			shard:SetAttribute("Pile", true)
+		end
 		shard.Parent = getFolder()
 		shards[shard] = value
-		task.delay(E.ShardLifetime, function()
-			if shards[shard] then
-				shards[shard] = nil
-				shard:Destroy()
-			end
-		end)
+		if not pile then
+			task.delay(E.ShardLifetime, function()
+				if shards[shard] then
+					shards[shard] = nil
+					shard:Destroy()
+				end
+			end)
+		end
 	end
 end
 
@@ -274,13 +280,44 @@ end
 --------------------------------------------------------------------------------
 -- Round lifecycle
 --------------------------------------------------------------------------------
-function Economy.Start(crystalSpots: { CFrame })
+-- Loose scrap: keep about ScrapPiles piles on the ground at the given spots.
+local pileSpots: { Vector3 } = {}
+local function refillPiles()
+	if #pileSpots == 0 then
+		return
+	end
+	local present = 0
+	for shard in shards do
+		if shard.Parent and shard:GetAttribute("Pile") then
+			present += 1
+		end
+	end
+	local missing = (E.ScrapPiles or 0) - math.floor(present / 2)
+	for _ = 1, missing do
+		local spot = pileSpots[rng:NextInteger(1, #pileSpots)]
+		Economy.Drop(spot, E.ScrapPileValue or 20, 2, 2.5, true)
+	end
+end
+
+function Economy.Start(crystalSpots: { CFrame }, scrapSpots: { Vector3 }?)
 	Economy.Stop()
 	spots = crystalSpots
+	pileSpots = scrapSpots or {}
 	running = true
 	for _ = 1, math.min(E.ActiveCrystals, #spots) do
 		spawnCrystal()
 	end
+	refillPiles()
+	task.spawn(function()
+		local token = {}
+		Economy._token = token
+		while running and Economy._token == token do
+			task.wait(E.ScrapPileRefill or 20)
+			if running and Economy._token == token then
+				refillPiles()
+			end
+		end
+	end)
 end
 
 function Economy.Stop()

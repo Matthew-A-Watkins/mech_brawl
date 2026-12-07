@@ -129,6 +129,13 @@ function LaserPulse.Action(player: Player, mech: Model, action: string, payload)
 			table.insert(exclude, target)
 			pierced += 1
 			stop = pierced >= L.MaxPierce
+		elseif part:GetAttribute("WallHealth") then
+			-- Building wall: blast it; if it breaks, the beam carries on.
+			if ctx.DamageService.DamageWall(part, L.MechDamage * power) then
+				table.insert(exclude, part)
+			else
+				stop = true
+			end
 		elseif part.CanCollide then
 			stop = true -- a wall
 		else
