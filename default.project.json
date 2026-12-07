@@ -11,6 +11,12 @@
       },
       "Weapons": {
         "$path": "src/ReplicatedStorage/Weapons"
+      },
+      "Mechs": {
+        "$path": "src/ReplicatedStorage/Mechs"
+      },
+      "Match": {
+        "$path": "src/ReplicatedStorage/Match"
       }
     },
     "ServerScriptService": {
@@ -22,6 +28,12 @@
       },
       "Weapons": {
         "$path": "src/ServerScriptService/Weapons"
+      },
+      "Mechs": {
+        "$path": "src/ServerScriptService/Mechs"
+      },
+      "Match": {
+        "$path": "src/ServerScriptService/Match"
       }
     },
     "StarterPlayer": {

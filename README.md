@@ -54,13 +54,44 @@ Why this approach and not ControllerManager:
 | … › Client › **BulletRenderer** | ModuleScript | `Client/BulletRenderer.luau` |
 | … › Client › **WeaponHud** | ModuleScript | `Client/WeaponHud.luau` |
 | … › Client › **DamageNumbers** | ModuleScript | `Client/DamageNumbers.luau` |
+| … › States › **WallRunning** | ModuleScript | `Movement/Core/States/WallRunning.luau` |
+| … › States › **Stomping** | ModuleScript | `Movement/Core/States/Stomping.luau` |
+| ReplicatedStorage › **Mechs** | Folder | `src/ReplicatedStorage/Mechs/` |
+| … › Mechs › **MechConfig** | ModuleScript | `MechConfig.luau` |
+| … › Mechs › **MechBuilder** | ModuleScript | `MechBuilder.luau` |
+| … › Mechs › **MechBody** | ModuleScript | `MechBody.luau` |
+| … › Mechs › **Client** | Folder | |
+| … › Client › **MechClient** | ModuleScript | `Client/MechClient.luau` |
+| … › Client › **MechCamera** | ModuleScript | `Client/MechCamera.luau` |
+| … › Client › **MechAnimator** | ModuleScript | `Client/MechAnimator.luau` |
+| … › Client › **MechHud** | ModuleScript | `Client/MechHud.luau` |
+| … › Client › **MountedGun** | ModuleScript | `Client/MountedGun.luau` |
+| … › Client › **MechBeam** | ModuleScript | `Client/MechBeam.luau` |
+| … › Client › **MechSword** | ModuleScript | `Client/MechSword.luau` |
+| … › Client › **KitClient** | ModuleScript | `Client/KitClient.luau` |
+| … › Client › **KitEffects** | ModuleScript | `Client/KitEffects.luau` |
+| … › Client › **LoadoutWindow** | ModuleScript | `Client/LoadoutWindow.luau` |
+| … › Mechs › **Kit** | Folder | `Kit/` |
+| … › Kit › **KitConfig** | ModuleScript | `Kit/KitConfig.luau` |
+| … › Kit › **MechKit** | ModuleScript | `Kit/MechKit.luau` |
 | StarterPlayer › StarterPlayerScripts › **MovementClient** | **LocalScript** | `src/StarterPlayer/StarterPlayerScripts/MovementClient.client.luau` |
 | ServerScriptService › **Movement** | Folder | `src/ServerScriptService/Movement/` |
 | ServerScriptService › Movement › **MovementServer** | **Script** | `MovementServer.server.luau` |
 | ServerScriptService › Movement › **SpeedSanity** | ModuleScript | `SpeedSanity.luau` |
 | ServerScriptService › **Weapons** | Folder | `src/ServerScriptService/Weapons/` |
 | ServerScriptService › Weapons › **WeaponServer** | **Script** | `WeaponServer.server.luau` |
+| ServerScriptService › Weapons › **DamageService** | ModuleScript | `DamageService.luau` |
+| ServerScriptService › **Mechs** | Folder | `src/ServerScriptService/Mechs/` |
+| ServerScriptService › Mechs › **MechServer** | **Script** | `MechServer.server.luau` |
+| ServerScriptService › Mechs › **KitServer** | **Script** | `KitServer.server.luau` |
+| ServerScriptService › Mechs › **MechRemotes** | ModuleScript | `MechRemotes.luau` |
+| ServerScriptService › Mechs › **MechCombat** | ModuleScript | `MechCombat.luau` |
+| ServerScriptService › Mechs › **StatusService** | ModuleScript | `StatusService.luau` |
+| ServerScriptService › Mechs › **Abilities** | Folder | `Abilities/` (ModuleScripts `Rockets`, `Dome`, `Drones`, `LaserPulse`, `Emp`) |
+| ServerScriptService › Mechs › **MechService** | ModuleScript | `MechService.luau` |
 | ServerScriptService › **TestArena** | **Script** | `src/ServerScriptService/TestArena.server.luau` |
+| ReplicatedStorage › **Match** | Folder | `src/ReplicatedStorage/Match/` (`MatchConfig`, and `Client/` with `MatchHud`, `ShopWindow`) |
+| ServerScriptService › **Match** | Folder | `src/ServerScriptService/Match/`: **Script** `MatchServer`, ModuleScripts `MapBuilder`, `MatchRemotes`, `Economy`, `Shop`, `Projectiles`, `Turrets`, `Creeps`, `Bots` |
 
 Names matter: the scripts find each other by name. Everything not marked LocalScript or Script is a ModuleScript.
 
@@ -79,7 +110,7 @@ Names matter: the scripts find each other by name. Everything not marked LocalSc
 5. Inside `Client`, add the ModuleScripts `MovementInput`, `MovementCamera`, `MovementFeedback` and `MovementDebugHud`.
 6. In **ReplicatedStorage**, add a Folder named `Viewmodel` containing the ModuleScripts `ViewmodelConfig`, `ViewmodelController`, `ViewmodelBuilder` and `Spring`, plus a Folder `Items` containing the ModuleScripts `Knife`, `Pistol`, `Rifle` and `Sniper`. Also add a Folder `Weapons` containing the ModuleScripts `WeaponConfig` and `WeaponDamage` and a Folder `Client` with the ModuleScripts `WeaponController`, `BulletRenderer`, `WeaponHud` and `DamageNumbers`.
 7. In **StarterPlayer › StarterPlayerScripts**, add a **LocalScript** named `MovementClient`.
-8. In **ServerScriptService**, add a Folder `Movement`. Inside it, add a **Script** named `MovementServer` and a ModuleScript named `SpeedSanity`. Add a Folder `Weapons` with a **Script** named `WeaponServer`. Optionally, also add a **Script** named `TestArena` directly in ServerScriptService.
+8. In **ServerScriptService**, add a Folder `Movement`. Inside it, add a **Script** named `MovementServer` and a ModuleScript named `SpeedSanity`. Add a Folder `Weapons` with a **Script** named `WeaponServer` and a ModuleScript `DamageService`, and a Folder `Mechs` with the **Scripts** `MechServer` and `KitServer`, the ModuleScripts `MechRemotes`, `MechCombat` and `StatusService`, and a Folder `Abilities` (ModuleScripts `Rockets`, `Dome`, `Drones`, `LaserPulse`, `Emp`). In ReplicatedStorage add the `Mechs` folder (see the table above), and add `WallRunning` and `Stomping` to the movement `States` folder. Optionally, also add a **Script** named `TestArena` directly in ServerScriptService.
 9. Paste each file's contents into the matching script. Each file's header comment repeats its name, type and location.
 10. Recommended project settings:
    - **StarterPlayer › CharacterAutoLoads** = true (default).
@@ -101,6 +132,7 @@ Names matter: the scripts find each other by name. Everything not marked LocalSc
 | 1 / 2 / 3 / 4 | AR / pistol / knife / sniper |
 | Left click | Fire (guns) or slash (knife). Hold for full-auto and repeated slashes. |
 | Right click | Aim down sights (AR), scope (sniper) |
+| E | Board your mech (on foot). Hold to eject (in the mech). |
 | R | Reload |
 | F3 | Debug HUD |
 
@@ -271,6 +303,173 @@ Other players see your bullets, and you get a hit marker when the server confirm
 3. List it in `WeaponConfig.Loadout` and add a key to `Keys.Slots`.
 4. Add it to `ITEMS` in `MovementClient`.
 
+**Mech size:** mechs are 1.5× (`MechConfig.Mech.Scale`). The model is built at 1x and scaled; size-dependent distances (probes, camera, punch / sword / ram / electric reach, strides) are written for 1x and scaled at the end of `MechConfig` and `KitConfig`.
+
+**Pilot wall running** is on (`MovementConfig.WallRun.Enabled`); the camera leans away from the wall.
+
+## Match (4 players, 10 minutes)
+
+`ReplicatedStorage/Match/MatchConfig` runs the game. With `Mode = "Match"` (the default) the server generates the map and runs matches back to back. Set `Mode = "TestArena"` to get the old test arena and free kit window instead.
+
+**The map** is regenerated every match (it clears `Workspace.Terrain` when it does).
+- **Bases:** four on the diagonals, each a bowl ringed by mountains too tall to jet over, with one opening facing the city (like a cornucopia).
+- **Base forcefields:** until the battle starts, each base sits under a forcefield dome. You can walk through it and shoot out of it, but every shot, rocket, laser, beam, EMP or melee hit coming in from outside is blocked, on screen and on the server. The domes drop when the battle starts.
+- **The city:** a 6 × 5 grid with 40-stud streets (room for the bigger mechs), about 600 × 470 studs. Buildings have 2–4 walkable storeys plus a walkable roof, with stairs inside and big upper windows to shoot out of (`MatchConfig.Map.Floors` / `FloorHeight`).
+  - **Buildings:** most blocks have pilot-sized doors and small windows, so mechs can't get in. Many have tall upper storeys with window bands, neon signs and rooftop clutter (only the ground floor is open).
+  - **Other blocks:** one is a park with trees, one a square with a monument, and two are parking lots.
+  - **Streets:** streetlights, crosswalks, parked cars and concrete barriers.
+- **Plains:** between the city and the bases there are rolling hills, rock clusters and groves of trees and bushes for cover. Leaves stop bullets, but mechs walk through them. The straight lanes from each base opening stay clear.
+
+**Phases.**
+| Phase | Length | What happens |
+|---|---|---|
+| Prep | 5:00 | Farm scrap, bank it at home, upgrade at your terminal. Pilots revive at their base (3s). Mechs can fight, but a destroyed mech is gone for good. |
+| Battle | 5:00 | The shop closes and base turrets stand down. A pilot who dies is **eliminated** (their mech goes too). Last pilot standing wins; at time-out the survivor whose mech has the most health left wins. |
+| Ended | 0:12 | Winner shown, then a fresh match. |
+
+You can get in and out of your mech any time (E). There's no repair except Repair Drones.
+
+**Scrap.**
+- **Crystals** grow at random spots in the town, mostly inside the buildings (16 at a time). Shoot or knife one apart (120 HP) and it bursts into 40 scrap worth of shards. A new crystal grows somewhere random a minute later.
+- **Grunts** walk out of the city's building doors and patrol the street outside. They shoot slow laser bursts you can strafe and hide from, and drop 20 scrap when killed. A replacement comes out of a random building 25s later.
+- Walking over shards (or driving over them in your mech) **carries** them. Carried scrap **banks** the moment you're back inside your base. Only banked scrap can be spent. **Dying drops everything you carry.** There's no passive income.
+
+**Upgrades.** Use the terminal in your base (F) during prep.
+- Everyone starts with the base mech: Standard Hull, Laser Gatling and Standard Dash at 1 star, and no special.
+- **UPGRADE** adds a star to a part, up to 5. Costs rise per star (80, 140, 220, 320), so maxing one part costs 760 and spreading out is usually better. Each star adds:
+  - **Defense:** +15% health, plus electric field / barrier strength.
+  - **Weapon:** +12% damage on every mech weapon and melee.
+  - **Movement:** faster dash recharge, +1 charge at 3 and 5 stars, and a stronger blink / fire / ram.
+  - **Special:** stronger and shorter cooldown.
+- **SWITCH** buys a different option at 1 star (150, or 200 for a special) and refunds 50% of what you'd put into the old one.
+- Your mech is refitted where it stands and keeps its damage.
+
+**Base turrets.** Each base has an indestructible turret that fires a slow laser every 0.5s at any other player's pilot or mech inside the base. It aims where you are, not where you're going, so keep moving. It's on during prep only (`Turret.ActiveInBattle`).
+
+**AI opponents** fill empty slots, and hand theirs over to a player who joins during prep.
+- **Prep:** they path to the nearest crystal, harvest it, grab shards, head home once carrying about 120 (or near the end of prep) and buy random upgrades.
+- **Battle:** they climb into their mech and hunt the nearest enemy, circle-strafing and dashing; without a mech they fight on foot.
+- **Limits:** they only buy parts they can use (hull / gatling / dash stars, Fortified, Electrified, Scorch Dash) and never use specials.
+
+**HUD.**
+- Phase and timer at the top; scrap carried and banked at the top left; pickup popups; and a HOME marker over your base while you carry scrap.
+- **Battle warnings:** "BATTLE IN 1 MINUTE" and "BATTLE IN 30 SECONDS". The timer pulses red for the last 30 seconds, and a big 10-second countdown beeps you into the battle (`Phases.PrepWarnings` / `Countdown` / `CountdownSound`).
+- When you're eliminated, the camera follows someone still in.
+
+**Studio shortcuts:** F6 skips to the next phase, F7 adds 500 banked scrap (`MatchConfig.Dev`).
+
+**Tuning:** phase lengths, map sizes, crystal count / value / respawn, turret and grunt stats, and AI behaviour are all in `MatchConfig`. Star costs and effects are `KitConfig.Stars`.
+
+## Mechs
+
+Every life you get **one mech**; there's no mech respawn. It spawns in front of you and you start already climbing in. If it's destroyed you're on foot until you die.
+
+### Controls (in the mech)
+
+| Input | Action |
+|---|---|
+| WASD / mouse | Move / aim (third-person, over the right shoulder) |
+| Shift | Boost run |
+| Space | Jump. Press again in the air for **jump jets** (hold to keep thrusting) |
+| Q | Dash (3 charges) |
+| C / Ctrl (in the air) | **Stomp**: slam down, area damage and knockback on landing |
+| Left click (hold) | **Laser minigun**: spins up, then fires 20 bolts/s until it overheats (your kit can swap this, see below) |
+| Right click | Your kit's right-click: shoulder weapon, Barrier Shield or parry |
+| F or V | **Punch** with the left fist (F parries with Sword + Barrier) |
+| R | **Special** ability (hold R to lock on with Swarm Rockets) |
+| L | **Kit window** (testing) |
+| Hold E | **Eject** |
+
+### Movement
+
+The mech uses the same movement controller as the pilot, through `MechBody` and `MechConfig`, so momentum works the same way: speed carries between ground, air, dashes and wall runs.
+- **Dash meter:** 3 charges, shown as 3 segments at the bottom of the screen. Each charge refills in 1.8s, starting 0.5s after you last used it.
+- **Jump jets:** these burn the same meter (a full meter is about 3.5s of thrust) and improve air steering. The meter glows amber while they burn.
+- **Wall running:** jump at a wall while moving fast along it and you'll latch on, running at up to 44 studs/s with reduced gravity for up to 3s. Jump to kick off, Ctrl to drop. Touching a wall refunds air dashes.
+- **Stomp:** a 140-stud/s slam from at least 7 studs up. It does 70 damage at the centre falling to 20 at 18 studs, with knockback, and 60% damage against mechs.
+
+All of these are generic movement states, so they're switched off for the pilot by default. To give pilots wall running, set `WallRun.Enabled = true` in `MovementConfig`.
+
+### Damage
+
+All damage goes through `DamageService`.
+
+| Hit | Effect |
+|---|---|
+| Body | Mech health (2500) |
+| **Vent** (glowing amber panel on the back) | ×2.5, a weak point; shows as a yellow damage number |
+| **Cockpit**, *from the front only* | Hits the **shield** first (400, regenerates 80/s after 5s with no cockpit hits). Once it's broken, the **pilot** takes 40% of the damage. Shield hits show cyan and pilot hits orange. |
+| Pilot directly | Impossible; they're sealed in. |
+
+At 0 health the mech blows up and the pilot is thrown clear. If the pilot dies, the mech goes with them.
+
+### Boarding and eject
+
+- **Boarding:** the mech kneels, the canopy hinges open, and you leap in on an arc while the camera swings out to third person. Press E near your mech to board.
+- **Eject:** hold E for 0.45s. You're thrown out of the hatch at 95 studs/s upward, keeping the mech's momentum, and first person and your last weapon come back.
+
+### Laser minigun
+
+Mounted on the right arm, aiming where the camera points.
+- **Firing:** it spins up for 0.35s, then fires red bolts at 1400 studs/s.
+- **Damage:** 9 per bolt (×1.5 to a pilot's head), with falloff from 120 to 320 studs.
+- **Overheat:** each bolt adds heat (60 bolts, 3s of fire, from cold to full). Let go and it cools after 0.35s, taking about 1.8s from full. At 100% it **overheats**: it stops, the barrels wind down and it's locked until it has fully vented (2.5s). The heat bar sits bottom-right and blinks "OVERHEATED" while locked. The barrels glow orange as they heat, and other players see the glow too.
+- **Server checks:** it's validated like every other gun. The server only accepts it from a pilot, with shots starting near the mech. It tracks heat too, with some slack, so a client that ignores the overheat still gets locked out.
+
+### Punch
+
+F or V swings the left fist: a 0.12s wind-up, then the swing, with the hit landing 0.2s after the press. You can punch every 0.75s, and the mech lunges forward a little as you swing.
+- **Reach:** a box 15 studs out in front of the hull, tall enough to reach pilots on the ground. Aim up or down to punch high or low. Walls block it.
+- **Damage:** 100 to a pilot on foot (one punch kills at full health), and 220 to a mech's body. From **behind** it lands on the vent (×2.5 = 550).
+- **Knockback:** what you hit is thrown back and up; mechs get half as much.
+- **Server checks:** the client sends where the punch starts and where you're aiming; the server checks that's at your mech and the cooldown, then works out the hits itself.
+
+Your own swing is animated immediately; other players see it when the server accepts it.
+
+### Mech kit
+
+On top of the base mech you pick **one option per category**. The catalog, every description and every number live in `Mechs/Kit/KitConfig`. For testing, press **L** (on foot or in the mech), click your picks and press **APPLY + REBUILD**: your mech is rebuilt with the new kit straight away. Set `Window.RebuildMechOnApply = false` to make picks apply on your next life instead. The plan is to turn this into the in-match upgrade screen later (farm resources, then spend them).
+
+**Buttons.** The minigun is left click and the weapon pick goes on right click. Picking the **Barrier** gives right click to the shield, so your weapon pick moves onto left click in place of the minigun. The **Arc Blade** always replaces the minigun; its parry is on right click, or on F if you also picked the Barrier.
+
+| Category | Option | What it does |
+|---|---|---|
+| Defense | Fortified Hull | Double health (5000), one fewer dash charge (`Fortified.DashChargePenalty`) |
+| Defense | Electrified Hull | Anything within about 2 studs of the hull takes 100/s (mechs) or 48/s (pilots) and is shoved off. Punching, slashing, ramming or stomping it shocks the attacker for 120 (mech) / 40 (pilot) |
+| Defense | Barrier Shield | Hold right click: a 900 HP frontal shield you can fire through. Slows you to 85%. Regenerates 150/s after 3s; if it breaks it's locked for 4s |
+| Weapon | Scatter Cannon | 10 pellets × 16, every 0.8s, falloff 20–70 studs |
+| Weapon | Lance Beam | Continuous beam, 100/s ramping to 300/s after 1.5s on the same target, 170-stud range, overheats in about 3.3s |
+| Weapon | Arc Blade | Replaces the minigun. Slash every 0.42s for 240 (mechs) / 100 (pilots), each swing lunging forward without using the dash meter. Hitting a mech from behind lands on the vent. Parry (0.5s window, 1.1s cooldown) deflects bullets from the front, sending half the damage back at the shooter. +1 dash charge; dashing slashes what you pass through |
+| Movement | Blink | The dash teleports you 32 studs (stops short of walls) |
+| Movement | Scorch Dash | A 1.5x longer dash that lays a 16-stud-wide strip of fire (about 45 studs long, including a moment after the dash) lasting 2s; standing in it burns for 70/s (mechs) or 18/s (pilots), lasting 2s after you leave |
+| Movement | Ram Dash | Dashing into a mech or pilot deals up to 260 / 100 (scaled by speed), knocks them back and bounces you off. Walls do nothing |
+| Special | Swarm Rockets (10s) | Hold R to lock up to 4 targets near the crosshair, release to fire 8 homing rockets (90 mech / 45 pilot each, half in the splash). A dash can shake them |
+| Special | Bastion Dome (15s) | A 22-stud dome with 1500 HP for 7s. Blocks shots and rockets from outside; anyone can walk through it |
+| Special | Repair Drones (20s) | 3 drones heal 45/s each for 8s. 120 HP each, so they can be shot down |
+| Special | Sunder Laser (10s) | A 1s charge (slowed to 40%, chest glows), then a piercing beam: 650 to mechs, 200 to pilots, stopped by walls, barriers and domes |
+| Special | EMP Burst (12s) | Within 32 studs: mechs are stunned for 2s (no dash, jets, stomp, weapons or abilities; half speed; barrier, parry and electric field off), drones knocked out, enemy domes popped. Pilots on foot are slowed for 3s with screen static |
+
+**Counters:** EMP beats the dome, drones, barrier and electric field. The dome and barrier stop rockets and the laser. Electrified punishes the blade, punches and rams.
+
+**Server checks:** the server rebuilds every stat from the mech's kit attributes. It only accepts a weapon, melee profile or ability that's in that mech's kit, checks every cooldown and fire rate and that each attack starts at the mech, and finds melee, rocket, laser and EMP hits itself. Stunned mechs can't do any of it. Shotgun pellets are accepted as one volley of up to 10. The beam's damage ramp is tracked on the server.
+
+**Test targets:** the arena has a mech target area south of the walls: a plain mech, an Electrified one (don't touch it), and a strafing Fortified one. They face north, so their vents are on the far side, and they rebuild 3s after being destroyed.
+
+### Animation
+
+`MechAnimator` runs on every client for every mech:
+- **Walking:** a walk cycle with knee bend and body bob, and a lean into speed and strafes.
+- **Air:** legs tuck, or hang while the jets burn.
+- **Dash and stomp:** a hunch.
+- **Wall run:** the body leans away from the wall.
+- **Boarding:** the kneel.
+- **Moving parts:** the canopy hinge, barrel spin, the gun arm following its pilot's aim, thruster flames, and the shield glow fading as it's worn down.
+- **Kit:** blade slashes and the parry guard, the barrier raised with the left arm up, drones orbiting, the laser charge glow, the EMP stun slump, and other players' beams.
+
+Other players' mechs animate from their real velocity plus state their pilot reports to the server.
+
+**Tuning:** everything is in `MechConfig`: movement values, `Mech` (health, shield, vent, eject, stomp), `MechCamera`, `MechAnimation` and `MechSounds`. Punch tuning is `Mech.Punch` (its pose is `MechAnimation.PunchWindup` / `PunchStrike`). The minigun's stats, including `Heat`, are in `WeaponConfig.Weapons.MechMinigun`; the kit weapons are `MechShotgun` and `MechBeam` there, and everything else in the kit is in `Mechs/Kit/KitConfig`.
+
 ## Test arena
 
 `ServerScriptService › TestArena` builds a movement test course in `Workspace.TestArena` every time you press Play. It's generated from code, so it stays in sync through Rojo. By default it **only builds in Studio** (`StudioOnly`), and it makes you spawn on the arena. The arena floor is 20 studs up, so it never clashes with a Baseplate.
@@ -306,6 +505,17 @@ You spawn in the centre facing north. Each station has a floating sign.
 - **Viewmodel is local only.** Other players don't see a knife on your character yet; that comes with the inventory (a world-model Tool or accessory).
 - **Weapons are seen in first person only.** Other players see your bullets, but not a gun in your character's hands; that needs a third-person world model.
 - **The pistol reload has no left hand.** Its cell ejects and seats itself; only the AR uses the left arm. Give the pistol a `LeftHand` and switch its `Reload.Style` to `"TwoHand"` if you want one.
+- **The mech model is built from parts.** It uses procedural animation and no foot IK, so feet can slide slightly on slopes. Drop-in rigged models aren't supported for mechs yet.
+- **Mech speed isn't checked by the server.** The pilot's speed check is skipped while seated, and the mech's own physics isn't checked yet (`MovementMaxSpeed` is set on the model ready for it).
+- **The minigun doesn't block boost-running.** The pilot's "no running and gunning" rule isn't applied to the mech.
+- **Kit picks rebuild your mech.** Both the test window and the match shop refit by rebuilding the mech in place (keeping its health fraction). That's why upgrades are limited to prep.
+- **AI is simple.** AI opponents use pathfinding on foot and steer their mech straight at targets (they can get stuck on terrain). They don't use specials, barriers, swords or secondary weapons.
+- **Match map clears Terrain** each match, and the town layout and crystal spots are random every time.
+- **Joining mid-battle** makes you a spectator until the next match.
+- **Server-side positions of drones lag what you see.** Joint animation is client-only, so the server checks drone hits with a looser distance, and rockets / the laser see drones at the hull.
+- **Ram detection is client-side.** The client says when it touched something and the server checks that a target really is in front of the mech.
+- **Punch, overheat, kit and hit sounds are empty.** Fill in `MechConfig.MechSounds` (Punch, PunchHit, Swing, SwingHit, Parry, Blink, Impact, Special, Lock, Laser) and `WeaponConfig.Sounds` (MechMinigun, MechShotgun, MechBeam). The minigun's `Fire` sound is empty too.
+- **Only your own mech's sounds play in full.** Other mechs play their dash and jet sounds only.
 - **Knife slashes don't show to other players.** There's no third-person weapon model yet, so others only see the damage.
 - **Hit registration favours the shooter.** A player can be hit just after ducking behind cover on their own screen, within the latency tolerances in `WeaponConfig.Server`.
 - **Viewmodel animation is procedural.** Keyframed animations (inspect, slash) need a rigged arms model with an `AnimationController`. The `ViewmodelAssets` override is the starting point for that.

@@ -18,7 +18,8 @@
 
 	Remotes (ReplicatedStorage > Weapons > Remotes):
 	  Equip(weaponId)                         client -> server
-	  Fire(shotId, origin, direction)         client -> server
+	  Fire(shotId, origin, direction, weaponId?)  client -> server (weaponId: mech-mounted guns)
+	  Beam(weaponId, origin?, direction?, part?, position?)  client -> server (beam tick; origin nil = beam off)
 	  Reload()                                client -> server
 	  Hit(shotId, part, position)             client -> server
 	  Melee(part, position)                   client -> server (knife slash connected)
@@ -35,6 +36,8 @@ local Workspace = game:GetService("Workspace")
 local Weapons = ReplicatedStorage:WaitForChild("Weapons")
 local Config = require(Weapons:WaitForChild("WeaponConfig"))
 local WeaponDamage = require(Weapons:WaitForChild("WeaponDamage"))
+local DamageService = require(script.Parent:WaitForChild("DamageService"))
+local MechKit = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Kit"):WaitForChild("MechKit"))
 local SV = Config.Server
 
 --------------------------------------------------------------------------------
@@ -60,6 +63,7 @@ local FireRemote = remote("Fire")
 local ReloadRemote = remote("Reload")
 local HitRemote = remote("Hit")
 local MeleeRemote = remote("Melee")
+local BeamRemote = remote("Beam")
 local ShotReplicated = remote("ShotReplicated")
 local HitConfirmed = remote("HitConfirmed")
 remotes.Parent = Weapons -- parent last so clients see a complete set
@@ -85,7 +89,38 @@ local function resetState(player: Player)
 		lastFire = -math.huge,
 		lastMelee = -math.huge,
 		shots = {},
+		mounted = {}, -- [weaponId] = timing / heat / volley / beam state for mech weapons
 	}
+end
+
+local function mountedState(state, id: string)
+	local m = state.mounted[id]
+	if not m then
+		m = {
+			lastFire = -math.huge,
+			heat = 0,
+			heatTime = 0,
+			overheated = false,
+			volleyStart = -math.huge,
+			volleyCount = 0,
+			beamTarget = nil,
+			beamSince = 0,
+		}
+		state.mounted[id] = m
+	end
+	return m
+end
+
+-- The mech this player pilots, if `id` is one of its kit's guns and it isn't stunned.
+local function mountedMech(player: Player, id: string): Model?
+	local mech = DamageService.PilotedMech(player)
+	if not mech or mech:GetAttribute("Destroyed") or MechKit.IsStunned(mech) then
+		return nil
+	end
+	if not MechKit.Mounts(MechKit.Read(mech)).Guns[id] then
+		return nil
+	end
+	return mech
 end
 
 local function isFiniteVector(v: Vector3): boolean
@@ -132,6 +167,35 @@ local function finishReloadIfDone(state, id: string, def, now: number)
 	end
 end
 
+-- Guns with Heat (the mech minigun): mirror the client's heat with some slack (cools a
+-- bit faster, shorter cool delay, locks a bit later, unlocks a bit earlier) so honest
+-- clients never get shots dropped, but ignoring the overheat still gets you locked.
+local function heatAllows(state, def, now: number): boolean
+	local H = def.Heat
+	if not H then
+		return true
+	end
+	local perShot = H.PerShot or (H.PerSecond * (def.TickInterval or def.FireInterval))
+	local elapsed = now - state.heatTime
+	state.heatTime = now
+	if state.overheated then
+		state.heat = math.max(0, state.heat - elapsed * H.OverheatCoolRate * SV.HeatCoolTolerance)
+		if state.heat > SV.HeatRecoverAt then
+			return false
+		end
+		state.overheated = false
+	else
+		local cooling = math.max(0, elapsed - H.CoolDelay * 0.5) * H.CoolRate * SV.HeatCoolTolerance
+		state.heat = math.max(0, state.heat - cooling)
+	end
+	state.heat += perShot
+	if state.heat > 1 + SV.HeatTolerance then
+		state.overheated = true
+		return false
+	end
+	return true
+end
+
 --------------------------------------------------------------------------------
 -- Handlers
 --------------------------------------------------------------------------------
@@ -140,7 +204,15 @@ EquipRemote.OnServerEvent:Connect(function(player: Player, weaponId)
 	if not state or typeof(weaponId) ~= "string" then
 		return
 	end
-	if not Config.Weapons[weaponId] or not table.find(Config.Loadout, weaponId) then
+	local def = Config.Weapons[weaponId]
+	if not def then
+		return
+	end
+	if def.Mounted == "Mech" then
+		if not DamageService.PilotedMech(player) then
+			return -- mech weapons only from the pilot's seat
+		end
+	elseif not table.find(Config.Loadout, weaponId) then
 		return
 	end
 	state.equipped = weaponId
@@ -161,7 +233,51 @@ ReloadRemote.OnServerEvent:Connect(function(player: Player)
 	state.reloadStart = os.clock()
 end)
 
-FireRemote.OnServerEvent:Connect(function(player: Player, shotId, origin, direction)
+-- Mech-mounted guns: no ammo / draw / reload; own fire rate, heat and pellet volleys.
+local function fireMounted(player: Player, state, id: string, def, shotId: number, origin: Vector3, direction: Vector3)
+	local mech = mountedMech(player, id)
+	local mechRoot = mech and mech.PrimaryPart
+	if not mechRoot or (origin - mechRoot.Position).Magnitude > SV.MaxMountedOriginOffset then
+		return
+	end
+	local now = os.clock()
+	local m = mountedState(state, id)
+	if def.Pellets and now - m.volleyStart <= SV.VolleyWindow and m.volleyCount < def.Pellets then
+		m.volleyCount += 1 -- another pellet of the same blast
+	else
+		if now - m.lastFire < def.FireInterval * SV.FireRateTolerance then
+			return
+		end
+		if not heatAllows(m, def, now) then
+			return -- overheated
+		end
+		m.lastFire = now
+		m.volleyStart = now
+		m.volleyCount = 1
+	end
+
+	direction = direction.Unit
+	state.shots[shotId] = {
+		origin = origin,
+		direction = direction,
+		time = now,
+		weapon = id,
+		hit = false,
+		scale = MechKit.Scale(mech).Damage, -- weapon stars
+	}
+	for oldId, shot in state.shots do
+		if now - shot.time > SV.ShotMemory then
+			state.shots[oldId] = nil
+		end
+	end
+	for _, other in Players:GetPlayers() do
+		if other ~= player then
+			ShotReplicated:FireClient(other, player, id, origin, direction)
+		end
+	end
+end
+
+FireRemote.OnServerEvent:Connect(function(player: Player, shotId, origin, direction, weaponId)
 	local state = states[player]
 	if not state then
 		return
@@ -174,6 +290,14 @@ FireRemote.OnServerEvent:Connect(function(player: Player, shotId, origin, direct
 	end
 	local length = direction.Magnitude
 	if length < 0.9 or length > 1.1 then
+		return
+	end
+
+	if weaponId ~= nil then
+		local mountedDef = typeof(weaponId) == "string" and Config.Weapons[weaponId]
+		if mountedDef and mountedDef.Mounted == "Mech" and mountedDef.Kind == "Gun" and aliveCharacter(player) then
+			fireMounted(player, state, weaponId, mountedDef, shotId, origin, direction)
+		end
 		return
 	end
 
@@ -198,11 +322,18 @@ FireRemote.OnServerEvent:Connect(function(player: Player, shotId, origin, direct
 		return
 	end
 
-	local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
-	if not head or (origin - head.Position).Magnitude > SV.MaxOriginOffset then
-		return
+	local mech = DamageService.PilotedMech(player)
+	if def.Mounted == "Mech" then
+		return -- mounted guns always say which one they are (fireMounted)
+	else
+		if mech then
+			return -- no handheld weapons from inside a mech
+		end
+		local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+		if not head or (origin - head.Position).Magnitude > SV.MaxOriginOffset then
+			return
+		end
 	end
-
 	state.ammo[id] -= 1
 	state.lastFire = now
 	direction = direction.Unit
@@ -250,7 +381,9 @@ HitRemote.OnServerEvent:Connect(function(player: Player, shotId, hitPart, hitPos
 	end
 
 	local humanoid = findHumanoid(hitPart)
-	if not humanoid or humanoid.Health <= 0 or humanoid.Parent == player.Character then
+	-- Domes and scrap crystals are targets too (no Humanoid).
+	local isDome = hitPart:GetAttribute("DomeHealth") ~= nil or hitPart:GetAttribute("CrystalId") ~= nil
+	if not isDome and (not humanoid or humanoid.Health <= 0 or humanoid.Parent == player.Character) then
 		return
 	end
 
@@ -271,13 +404,21 @@ HitRemote.OnServerEvent:Connect(function(player: Player, shotId, hitPart, hitPos
 	if (hitPart.Position - hitPosition).Magnitude > SV.HitTargetTolerance + hitPart.Size.Magnitude / 2 then
 		return
 	end
+	-- No shooting into a base through its forcefield (match prep).
+	if DamageService.ShieldBlocks(shot.origin, hitPosition) then
+		return
+	end
 
 	-- Nothing solid in the way (characters don't block; they're the targets).
-	local exclude = { humanoid.Parent }
+	local exclude = { if isDome then (hitPart.Parent :: Instance) else humanoid.Parent }
 	for _, other in Players:GetPlayers() do
 		if other.Character then
 			table.insert(exclude, other.Character)
 		end
+	end
+	local ownMech = DamageService.PilotedMech(player)
+	if ownMech then
+		table.insert(exclude, ownMech)
 	end
 	losParams.FilterDescendantsInstances = exclude
 	if Workspace:Raycast(shot.origin, shot.direction * math.max(along - 0.5, 0), losParams) then
@@ -285,10 +426,161 @@ HitRemote.OnServerEvent:Connect(function(player: Player, shotId, hitPart, hitPos
 	end
 
 	shot.hit = true
-	-- Zone from the part that was hit; falloff from how far the bullet travelled.
-	local damage, zone = WeaponDamage.Compute(Config, def, hitPart, along)
-	humanoid:TakeDamage(damage)
-	HitConfirmed:FireClient(player, damage, zone, humanoid.Health <= 0, humanoid)
+	-- Falloff from how far the bullet travelled; zones / mech armour via DamageService.
+	local damage = def.Damage * WeaponDamage.Falloff(def, along) * (shot.scale or 1)
+	local result = DamageService.ApplyHit(player, hitPart, damage, {
+		zoneMultipliers = def.ZoneMultipliers or Config.ZoneMultipliers,
+		direction = shot.direction,
+		parryable = true,
+	})
+	if result then
+		HitConfirmed:FireClient(player, result.damage, result.zone, result.killed, result.humanoid)
+	end
+end)
+
+-- Beam (Lance Beam): the client sends a tick every TickInterval while the beam is on:
+-- where it starts, where it points, and what it's touching (if anything). Validated like
+-- a hit report; damage ramps while the beam stays on the same target.
+local beamParams = RaycastParams.new()
+beamParams.FilterType = Enum.RaycastFilterType.Exclude
+beamParams.RespectCanCollide = true
+
+local function setBeam(mech: Model, on: boolean, endPoint: Vector3?)
+	if mech:GetAttribute("BeamOn") ~= on then
+		mech:SetAttribute("BeamOn", on)
+	end
+	if endPoint then
+		mech:SetAttribute("BeamEnd", endPoint)
+	end
+end
+
+BeamRemote.OnServerEvent:Connect(function(player: Player, weaponId, origin, direction, hitPart, hitPosition)
+	local state = states[player]
+	if not state or typeof(weaponId) ~= "string" then
+		return
+	end
+	local def = Config.Weapons[weaponId]
+	if not def or def.Kind ~= "Beam" or def.Mounted ~= "Mech" then
+		return
+	end
+	local mech = DamageService.PilotedMech(player)
+	if not mech then
+		return
+	end
+	if origin == nil then
+		setBeam(mech, false, nil) -- released / overheated
+		return
+	end
+	if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
+		return
+	end
+	if not isFiniteVector(origin) or not isFiniteVector(direction) or direction.Magnitude < 0.5 then
+		return
+	end
+	if not mountedMech(player, weaponId) or not aliveCharacter(player) then
+		setBeam(mech, false, nil)
+		return
+	end
+	local root = mech.PrimaryPart
+	if not root or (origin - root.Position).Magnitude > SV.BeamOriginOffset then
+		return
+	end
+	local now = os.clock()
+	local m = mountedState(state, weaponId)
+	if now - m.lastFire < def.TickInterval * SV.BeamRateTolerance then
+		return
+	end
+	if not heatAllows(m, def, now) then
+		setBeam(mech, false, nil)
+		return
+	end
+	m.lastFire = now
+	direction = direction.Unit
+	m.beamLast = now
+
+	-- Visual end point for everyone: the reported hit, or the end of the range.
+	local endPoint = origin + direction * def.Range
+	local valid = typeof(hitPart) == "Instance"
+		and hitPart:IsA("BasePart")
+		and hitPart:IsDescendantOf(Workspace)
+		and typeof(hitPosition) == "Vector3"
+		and isFiniteVector(hitPosition)
+	if valid then
+		local offset = hitPosition - origin
+		local along = offset:Dot(direction)
+		if along >= 0 and along <= def.Range + 5 and (offset - direction * along).Magnitude <= SV.HitRayTolerance then
+			endPoint = hitPosition
+		else
+			valid = false
+		end
+	end
+	setBeam(mech, true, endPoint)
+	if not valid then
+		m.beamTarget = nil
+		return
+	end
+
+	local humanoid = findHumanoid(hitPart)
+	local isDome = hitPart:GetAttribute("DomeHealth") ~= nil or hitPart:GetAttribute("CrystalId") ~= nil
+	if not isDome and (not humanoid or humanoid.Health <= 0 or humanoid.Parent == player.Character) then
+		m.beamTarget = nil
+		return
+	end
+	if (hitPart.Position - hitPosition).Magnitude > SV.HitTargetTolerance + hitPart.Size.Magnitude / 2 then
+		return
+	end
+	if DamageService.ShieldBlocks(origin, hitPosition) then
+		m.beamTarget = nil
+		return
+	end
+	local exclude = { mech, if isDome then (hitPart.Parent :: Instance) else humanoid.Parent }
+	for _, other in Players:GetPlayers() do
+		if other.Character then
+			table.insert(exclude, other.Character)
+		end
+	end
+	beamParams.FilterDescendantsInstances = exclude
+	local along = (hitPosition - origin):Dot(direction)
+	if Workspace:Raycast(origin, direction * math.max(along - 0.5, 0), beamParams) then
+		m.beamTarget = nil
+		return
+	end
+
+	-- Ramp: time on the same target (mech or character) since the beam first touched it.
+	local target = if isDome then hitPart else (DamageService.FindMech(hitPart) or humanoid.Parent)
+	if m.beamTarget ~= target or now - (m.beamTouched or 0) > 0.35 then
+		m.beamTarget = target
+		m.beamSince = now
+	end
+	m.beamTouched = now
+	local ramp = math.clamp((now - m.beamSince) / def.RampTime, 0, 1)
+	local damage = def.Damage * (1 + (def.RampMultiplier - 1) * ramp) * MechKit.Scale(mech).Damage
+	local result = DamageService.ApplyHit(player, hitPart, damage, {
+		zoneMultipliers = def.ZoneMultipliers,
+		direction = direction,
+	})
+	if result then
+		HitConfirmed:FireClient(player, result.damage, result.zone, result.killed, result.humanoid)
+	end
+end)
+
+-- Beams switch off if their ticks stop arriving (lag, leaving the seat, death).
+task.spawn(function()
+	while true do
+		task.wait(0.2)
+		local now = os.clock()
+		for player, state in states do
+			for id, m in state.mounted do
+				if m.beamLast and now - m.beamLast > 0.35 then
+					m.beamLast = nil
+					local mech = DamageService.PilotedMech(player)
+					if mech then
+						setBeam(mech, false, nil)
+					end
+				end
+			end
+		end
+	end
 end)
 
 -- Knife: the client reports what its slash connected with; the server checks the knife
@@ -323,7 +615,8 @@ MeleeRemote.OnServerEvent:Connect(function(player: Player, hitPart, hitPosition)
 	end
 
 	local humanoid = findHumanoid(hitPart)
-	if not humanoid or humanoid.Health <= 0 or humanoid.Parent == character then
+	local isCrystal = hitPart:GetAttribute("CrystalId") ~= nil
+	if not isCrystal and (not humanoid or humanoid.Health <= 0 or humanoid.Parent == character) then
 		return
 	end
 
@@ -339,9 +632,12 @@ MeleeRemote.OnServerEvent:Connect(function(player: Player, hitPart, hitPosition)
 	if (hitPart.Position - hitPosition).Magnitude > SV.HitTargetTolerance + hitPart.Size.Magnitude / 2 then
 		return
 	end
+	if DamageService.ShieldBlocks(head.Position, hitPosition) then
+		return
+	end
 
 	-- No slashing through walls.
-	local exclude = { humanoid.Parent }
+	local exclude = { if isCrystal then hitPart.Parent :: Instance else humanoid.Parent }
 	for _, other in Players:GetPlayers() do
 		if other.Character then
 			table.insert(exclude, other.Character)
@@ -352,9 +648,15 @@ MeleeRemote.OnServerEvent:Connect(function(player: Player, hitPart, hitPosition)
 		return
 	end
 
+	if DamageService.PilotedMech(player) then
+		return
+	end
 	state.lastMelee = now
-	humanoid:TakeDamage(def.Damage) -- knife damage is flat (no zones / falloff)
-	HitConfirmed:FireClient(player, def.Damage, "Body", humanoid.Health <= 0, humanoid)
+	-- Knife damage is flat (no zones / falloff); against a mech it hits armour normally.
+	local result = DamageService.ApplyHit(player, hitPart, def.Damage, { flat = true, direction = reach.Unit })
+	if result then
+		HitConfirmed:FireClient(player, result.damage, result.zone, result.killed, result.humanoid)
+	end
 end)
 
 --------------------------------------------------------------------------------

@@ -20,9 +20,11 @@
 
 	API
 	  WeaponController.new(config, { viewmodel, camera, items })
-	  :Attach(character, movementController)
+	  :Attach(character, movementController, slot?)
 	  :EquipSlot(slot)
 	  :Detach()
+	  Shared with other weapon users (e.g. the mech minigun):
+	  .hud, .bullets, .remotes, :NextShotId(), :ReportHit(shotId, result), :PlaySound(weaponId, name)
 ]]
 
 local ContextActionService = game:GetService("ContextActionService")
@@ -131,6 +133,7 @@ function WeaponController.new(config, deps)
 	self.item = nil
 	self.ammo = {}
 	self.shotId = 0
+	self.lastSlot = config.DefaultSlot
 	self.triggerHeld = false
 	self.aimHeld = false
 	self.aimToggled = false
@@ -151,7 +154,7 @@ function WeaponController.new(config, deps)
 	-- Remotes are created by WeaponServer.
 	local remotes = ReplicatedStorage:WaitForChild("Weapons"):WaitForChild("Remotes")
 	self.remotes = {}
-	for _, name in { "Equip", "Fire", "Reload", "Hit", "Melee", "ShotReplicated", "HitConfirmed" } do
+	for _, name in { "Equip", "Fire", "Reload", "Hit", "Melee", "Beam", "ShotReplicated", "HitConfirmed" } do
 		self.remotes[name] = remotes:WaitForChild(name)
 	end
 
@@ -166,7 +169,7 @@ function WeaponController.new(config, deps)
 	table.insert(
 		self._connections,
 		self.remotes.HitConfirmed.OnClientEvent:Connect(function(damage, zone, killed, humanoid)
-			self.hud:ShowHit(zone == "Head", killed)
+			self.hud:ShowHit(zone == "Head" or zone == "Weak", killed)
 			self.damageNumbers:Add(humanoid, damage, zone, killed)
 			self:_play(if killed then self.sounds.Kill else self.sounds.HitMarker)
 		end)
@@ -297,7 +300,24 @@ function WeaponController:_resetWeaponState()
 	self.autoReloadTimer = nil
 end
 
-function WeaponController:Attach(character: Model, movement)
+function WeaponController:NextShotId(): number
+	self.shotId += 1
+	return self.shotId
+end
+
+-- Report a client-side hit on a humanoid/mech to the server (shared with the mech minigun).
+function WeaponController:ReportHit(shotId: number, result: RaycastResult)
+	self:_onLocalHit(shotId, result)
+end
+
+function WeaponController:PlaySound(weaponId: string, name: string)
+	local set = self.sounds[weaponId]
+	if set then
+		self:_play(set[name])
+	end
+end
+
+function WeaponController:Attach(character: Model, movement, slot: number?)
 	self.character = character
 	self.movement = movement
 	self.equippedId = nil
@@ -311,7 +331,7 @@ function WeaponController:Attach(character: Model, movement)
 	end
 	self.meleeParams.FilterDescendantsInstances = { character, Workspace.CurrentCamera, self.bullets:GetFolder() }
 	self.hud:SetVisible(true)
-	self:EquipSlot(self.config.DefaultSlot)
+	self:EquipSlot(slot or self.config.DefaultSlot)
 end
 
 function WeaponController:Detach()
@@ -344,6 +364,7 @@ function WeaponController:EquipSlot(slot: number)
 
 	local def = self.config.Weapons[id]
 	self.equippedId = id
+	self.lastSlot = slot
 	self.def = def
 	self.item = self.items[id]
 	self.drawTimer = def.DrawTime
@@ -414,6 +435,9 @@ function WeaponController:_meleeTrace(): (RaycastResult?, boolean)
 				local humanoid = findHumanoid(result.Instance)
 				if humanoid and humanoid.Parent ~= self.character and humanoid.Health > 0 then
 					return result, true
+				end
+				if result.Instance:GetAttribute("CrystalId") then
+					return result, true -- scrap crystal
 				end
 				worldHit = worldHit or result
 			end
@@ -526,8 +550,7 @@ function WeaponController:_tryFire(fromHold: boolean)
 	local camera = Workspace.CurrentCamera
 	local origin = camera.CFrame.Position
 	local direction = spreadDirection(camera.CFrame, self:_currentSpread())
-	self.shotId += 1
-	local shotId = self.shotId
+	local shotId = self:NextShotId()
 	self.remotes.Fire:FireServer(shotId, origin, direction)
 
 	local muzzle = self.viewmodel:GetMuzzleCFrame()
@@ -572,6 +595,8 @@ function WeaponController:_onLocalHit(shotId: number, result: RaycastResult)
 	local humanoid = findHumanoid(result.Instance)
 	if humanoid and humanoid.Parent ~= self.character and humanoid.Health > 0 then
 		self.remotes.Hit:FireServer(shotId, result.Instance, result.Position)
+	elseif result.Instance:GetAttribute("DomeHealth") or result.Instance:GetAttribute("CrystalId") then
+		self.remotes.Hit:FireServer(shotId, result.Instance, result.Position) -- forcefield dome / scrap crystal
 	end
 end
 

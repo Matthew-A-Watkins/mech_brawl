@@ -159,6 +159,7 @@ Config.Air = {
 -- SLIDE
 --------------------------------------------------------------------------------
 Config.Slide = {
+	Enabled = true,
 	StartSpeed = 18, -- Must be at least this fast to slide (sprinting qualifies, walking doesn't).
 	EndSpeed = 11, -- Slide ends below this speed.
 
@@ -179,6 +180,7 @@ Config.Slide = {
 -- CROUCH / HITBOX
 --------------------------------------------------------------------------------
 Config.Crouch = {
+	Enabled = true, -- false: crouch keys never crouch (the mech uses them for Stomp in the air).
 	HeightReduction = 1.6, -- How much HipHeight drops when crouched/sliding (lowers torso/head collision).
 	TransitionSpeed = 14, -- studs/s the hitbox moves between standing/crouched.
 	CeilingProbeRadius = 0.85, -- Radius of the "can I stand up?" probe.
@@ -194,7 +196,9 @@ Config.Dash = {
 	MinGain = 8, -- If already faster than Speed, dash at current + MinGain instead.
 	Duration = 0.16,
 	ExitSpeed = 34, -- Speed you keep after the dash (or your entry speed if that was higher).
-	Cooldown = 3.0,
+	Cooldown = 3.0, -- Recharge time PER CHARGE.
+	Charges = 1, -- Dashes stored. The meter refills one charge every Cooldown seconds.
+	RechargeDelay = 0, -- After dashing (or using jets) the meter waits this long before refilling.
 	BufferTime = 0.1, -- Dash pressed slightly before it's legal still fires.
 
 	AllowInAir = true,
@@ -202,6 +206,48 @@ Config.Dash = {
 	LockVertical = true, -- Air dashes fly flat (no gravity during the dash).
 	JumpCancel = true, -- Jump during a grounded dash to end it early and keep momentum.
 	UseInputDirection = true, -- Dash toward WASD input; false = always camera-forward.
+}
+
+--------------------------------------------------------------------------------
+-- JUMP JETS (mech): press jump in the air to thrust upward; drains the dash meter.
+--------------------------------------------------------------------------------
+Config.Jets = {
+	Enabled = false,
+	Acceleration = 0, -- Upward thrust (studs/s^2); must beat gravity to climb.
+	MaxRiseSpeed = 0, -- Thrust stops adding once rising this fast.
+	DrainPerSecond = 0, -- Dash charges burned per second of thrust.
+	MinEnergyToStart = 0.25, -- Need at least this much meter to ignite.
+	AirControlMultiplier = 1, -- Air acceleration while thrusting.
+}
+
+--------------------------------------------------------------------------------
+-- STOMP (mech): press crouch in the air to slam down; damages on landing (server).
+--------------------------------------------------------------------------------
+Config.Stomp = {
+	Enabled = false,
+	Speed = 120, -- Downward speed of the slam.
+	MinHeight = 6, -- Must be at least this high off the ground to start.
+	HorizontalKeep = 0.4, -- Fraction of horizontal speed kept when the slam starts.
+}
+
+--------------------------------------------------------------------------------
+-- WALL RUNNING: in the air, moving fast and roughly parallel to a wall, you latch on
+-- and run along it with reduced gravity. Jump to kick off, crouch to drop.
+--------------------------------------------------------------------------------
+Config.WallRun = {
+	Enabled = true, -- Jump at a wall while running along it to latch on; jump to kick off, crouch to drop.
+	MinSpeed = 18, -- Horizontal speed needed to latch (sprint is 27).
+	MinHeight = 2.5, -- Feet must be at least this high.
+	ProbeDistance = 2.2, -- How far past the body's side a wall can be.
+	MaxAngle = 50, -- Velocity must be within this many degrees of parallel to the wall.
+	MaxTime = 2.5, -- Longest single run.
+	Gravity = 0.15, -- Fraction of gravity while running.
+	MaxFallSpeed = 8, -- Downward speed limit while running.
+	RunSpeed = 30, -- Along-wall speed builds toward this (faster entries keep their speed).
+	Acceleration = 25,
+	JumpOutSpeed = 28, -- Wall jump: push away from the wall...
+	JumpUpVelocity = 45, -- ...and up.
+	ReattachCooldown = 0.4, -- After leaving a wall, can't latch again for this long.
 }
 
 --------------------------------------------------------------------------------
@@ -282,6 +328,7 @@ Config.Camera = {
 
 	SlideDrop = 0.6, -- Extra camera drop while sliding (on top of the hitbox lowering).
 	SlideTilt = 5, -- Roll (deg) while sliding.
+	WallRunTilt = 12, -- Roll (deg) away from the wall while wall running.
 	StrafeTilt = 1.25, -- Roll (deg) into A/D strafes. 0 disables.
 	TiltSmoothing = 10,
 	DropSmoothing = 12,
@@ -311,7 +358,7 @@ Config.Feedback = {
 	Sounds = {
 		Footstep = "",
 		SlideScrape = "", -- Looped.
-		DashWhoosh = "",
+		DashWhoosh = "rbxassetid://93686285722006", -- dash_jetpack
 		Wind = "", -- Looped, volume scales with speed.
 		Jump = "",
 		Land = "",

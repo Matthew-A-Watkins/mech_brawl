@@ -168,9 +168,10 @@ function WeaponHud:SetVisible(visible: boolean)
 	self.gui.Enabled = visible
 end
 
-function WeaponHud:SetWeapon(name: string, isGun: boolean)
+-- showAmmo defaults to isGun; pass false for guns without ammo (e.g. the mech minigun).
+function WeaponHud:SetWeapon(name: string, isGun: boolean, showAmmo: boolean?)
 	self.weaponLabel.Text = string.upper(name)
-	self.ammoLabel.Visible = isGun
+	self.ammoLabel.Visible = isGun and showAmmo ~= false
 	self.isGun = isGun
 	for _, line in self.lines do
 		line.frame.Visible = isGun

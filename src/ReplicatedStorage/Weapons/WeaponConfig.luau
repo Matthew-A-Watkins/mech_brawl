@@ -61,6 +61,11 @@ Config.DamageNumbers = {
 	BodyColor = Color3.fromRGB(255, 255, 255),
 	HeadColor = Color3.fromRGB(255, 210, 60),
 	LimbColor = Color3.fromRGB(190, 190, 190),
+	WeakColor = Color3.fromRGB(255, 210, 60), -- Mech vent weak point.
+	ShieldColor = Color3.fromRGB(110, 220, 255), -- Mech cockpit shield absorbed it.
+	PilotColor = Color3.fromRGB(255, 120, 60), -- Went through the cockpit into the pilot.
+	BurnColor = Color3.fromRGB(255, 150, 40), -- Fire / burn ticks.
+	DeflectColor = Color3.fromRGB(200, 200, 255), -- A parry sent it back at the shooter.
 	KillColor = Color3.fromRGB(255, 70, 70),
 }
 
@@ -254,6 +259,108 @@ Config.Weapons = {
 			Trail = { Width = 0.1, Lifetime = 0.45 }, -- Lingering beam along the shot.
 		},
 	},
+
+	-- Mech arm gun. Mounted = only usable from a mech's pilot seat (not in the Loadout).
+	MechMinigun = {
+		Kind = "Gun",
+		Mounted = "Mech",
+		DisplayName = "LASER MINIGUN",
+		FireMode = "Auto",
+		DrawTime = 0,
+		MagazineSize = math.huge, -- No ammo, no reloads.
+		ReloadTime = 1,
+		FireInterval = 0.05, -- 20 bolts/s once spun up.
+		FireBuffer = 0,
+		SpinUpTime = 0.35, -- Hold to spin the barrels up before it fires...
+		SpinDownTime = 0.6, -- ...and they wind down after you let go.
+
+		-- Heat: every bolt adds heat; at 100% the gun overheats and locks until it has
+		-- fully cooled. Let go early and it cools quickly after a short delay.
+		Heat = {
+			PerShot = 1 / 60, -- 60 bolts (3s of fire) from cold to overheated.
+			CoolDelay = 0.35, -- Seconds after the last bolt before cooling starts...
+			CoolRate = 0.55, -- ...then this much heat per second (about 1.8s from full).
+			OverheatCoolRate = 0.4, -- Overheated: locked out while it vents (2.5s from full).
+		},
+
+		Damage = 9,
+		Falloff = { Start = 120, End = 320, Min = 0.6 },
+		ZoneMultipliers = { Head = 1.5, Body = 1, Limb = 0.8 },
+
+		BulletSpeed = 1400,
+		Range = 1200,
+
+		Spread = {
+			Base = 0.6,
+			Moving = 0.8,
+			Air = 1.0,
+			PerShot = 0.04,
+			Recovery = 3,
+			Max = 3,
+		},
+
+		Bullet = {
+			Color = Color3.fromRGB(255, 70, 60), -- Red laser bolts.
+			Width = 0.2,
+			Length = 7,
+			ConvergeTime = 0,
+			ImpactSize = 0.7,
+		},
+	},
+
+	-- Mech kit weapon: Scatter Cannon (right click, or left click with the Barrier).
+	MechShotgun = {
+		Kind = "Gun",
+		Mounted = "Mech",
+		DisplayName = "SCATTER CANNON",
+		FireMode = "Semi",
+		DrawTime = 0,
+		MagazineSize = math.huge,
+		ReloadTime = 1,
+		FireInterval = 0.8, -- One blast per 0.8s.
+		FireBuffer = 0.15,
+		Pellets = 10, -- Each blast is this many bolts (the server accepts a volley this size).
+		PelletSpread = 6, -- Degrees: the cone the pellets fill.
+
+		Damage = 16, -- Per pellet: 160 for a point-blank blast.
+		Falloff = { Start = 20, End = 70, Min = 0.25 },
+		ZoneMultipliers = { Head = 1.5, Body = 1, Limb = 0.8 },
+
+		BulletSpeed = 900,
+		Range = 300,
+		Recoil = 3, -- Camera kick (degrees).
+
+		Spread = { Base = 0, Moving = 0, Air = 0, PerShot = 0, Recovery = 1, Max = 0 },
+
+		Bullet = {
+			Color = Color3.fromRGB(255, 190, 80),
+			Width = 0.25,
+			Length = 4,
+			ConvergeTime = 0,
+			ImpactSize = 0.6,
+		},
+	},
+
+	-- Mech kit weapon: Lance Beam (continuous; damage ramps on the same target; overheats).
+	MechBeam = {
+		Kind = "Beam",
+		Mounted = "Mech",
+		DisplayName = "LANCE BEAM",
+		TickInterval = 0.1, -- Damage ticks while the beam is on.
+		Damage = 10, -- Per tick at first (100/s)...
+		RampTime = 1.5, -- ...ramping over this long on the same target...
+		RampMultiplier = 3, -- ...up to 3x (300/s). Switching target resets it.
+		Range = 170,
+		ZoneMultipliers = { Head = 1.25, Body = 1, Limb = 0.9 },
+		Heat = {
+			PerSecond = 0.3, -- ~3.3s of beam from cold to overheated.
+			CoolDelay = 0.4,
+			CoolRate = 0.5,
+			OverheatCoolRate = 0.35,
+		},
+		Color = Color3.fromRGB(150, 110, 255),
+		Width = 0.7,
+	},
 }
 
 --------------------------------------------------------------------------------
@@ -268,7 +375,7 @@ Config.Effects = {
 -- Fill with "rbxassetid://..." when you have them. Empty = silent.
 Config.Sounds = {
 	Pistol = {
-		Fire = "",
+		Fire = "rbxassetid://95393693892622", -- pistol_blaster
 		DryFire = "",
 		Draw = "",
 		MagOut = "",
@@ -276,7 +383,7 @@ Config.Sounds = {
 		SlideRack = "",
 	},
 	Rifle = {
-		Fire = "",
+		Fire = "rbxassetid://83435152284938", -- rifle_pulse
 		DryFire = "",
 		Draw = "",
 		MagOut = "",
@@ -284,12 +391,23 @@ Config.Sounds = {
 		SlideRack = "", -- bolt rack
 	},
 	Sniper = {
-		Fire = "",
+		Fire = "rbxassetid://72338602541364", -- sniper_laser
 		DryFire = "",
 		Draw = "",
 		MagOut = "", -- spent cell ejects
 		MagIn = "", -- new cell seated
 		SlideRack = "", -- bolt slams home
+	},
+	MechMinigun = {
+		Fire = "",
+		Overheat = "",
+	},
+	MechShotgun = {
+		Fire = "",
+	},
+	MechBeam = {
+		Fire = "", -- Played when the beam starts.
+		Overheat = "",
 	},
 	Knife = {
 		Draw = "",
@@ -324,12 +442,19 @@ Config.Server = {
 	ReloadTolerance = 0.75, -- A reload counts as finished after this fraction of ReloadTime.
 	DrawTolerance = 0.6,
 	MaxOriginOffset = 12, -- Shot origin must be this close to the shooter's head (studs).
+	MaxMountedOriginOffset = 24, -- Mech guns: origin must be this close to the mech's root.
 	HitRayTolerance = 2, -- Reported hit must lie within this distance of the shot's ray.
 	HitTargetTolerance = 14, -- ...and within this distance of the target part's server position.
 	TravelTolerance = 0.6, -- Extra seconds of bullet travel allowed (latency).
 	ShotMemory = 4, -- Seconds a shot stays eligible for a hit report.
 	MeleeRateTolerance = 0.7, -- Accept slashes this fraction of SwingInterval apart.
 	MeleeRangeTolerance = 3, -- Extra studs of knife reach allowed (latency / movement).
+	HeatTolerance = 0.15, -- Mounted guns: the server locks the gun at 100% + this much heat...
+	HeatCoolTolerance = 1.25, -- ...cools it this much faster than the client (and halves CoolDelay)...
+	HeatRecoverAt = 0.1, -- ...and unlocks it below this heat.
+	VolleyWindow = 0.1, -- Multi-pellet guns: pellets of one blast must arrive within this.
+	BeamRateTolerance = 0.7, -- Beam ticks this fraction of TickInterval apart are accepted.
+	BeamOriginOffset = 24, -- Beam origin must be this close to the mech's root.
 }
 
 return Config

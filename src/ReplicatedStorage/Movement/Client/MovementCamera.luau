@@ -79,6 +79,7 @@ function MovementCamera.new(config)
 	self.drop = 0
 	self.aimFov = C.BaseFov
 	self.aimAlpha = 0
+	self.enabled = true
 	self.pitchSpring = Spring.new(C.SpringStiffness, C.SpringDamping)
 	self.fovSpring = Spring.new(C.SpringStiffness, C.SpringDamping)
 	self.yawSpring = Spring.new(C.SpringStiffness, C.SpringDamping)
@@ -159,9 +160,20 @@ function MovementCamera:Detach()
 	self.yawSpring:Reset()
 end
 
+-- Turn the on-foot camera effects off/on (e.g. while another camera, like the mech's, drives).
+function MovementCamera:SetEnabled(enabled: boolean)
+	if self.enabled == enabled then
+		return
+	end
+	if not enabled then
+		self:_restore() -- take our offset back out before handing the camera over
+	end
+	self.enabled = enabled
+end
+
 function MovementCamera:_restore()
 	local camera = Workspace.CurrentCamera
-	if not camera or not self._lastResult then
+	if not camera or not self._lastResult or not self.enabled then
 		return
 	end
 	-- Only undo our offset if nobody else has overwritten the camera since we applied it.
@@ -173,7 +185,7 @@ end
 
 function MovementCamera:_apply(dt: number)
 	local camera = Workspace.CurrentCamera
-	if not camera then
+	if not camera or not self.enabled then
 		return
 	end
 	local C = self.config.Camera
@@ -199,6 +211,8 @@ function MovementCamera:_apply(dt: number)
 		if controller.stateName == "Sliding" then
 			targetTilt += C.SlideTilt
 			targetDrop = C.SlideDrop
+		elseif controller.stateName == "WallRunning" then
+			targetTilt = (controller.wallSide or 0) * (C.WallRunTilt or 0) -- lean away from the wall
 		end
 	end
 

@@ -6,6 +6,12 @@
 	Bootstrap. Lives in StarterPlayerScripts so it persists across respawns; builds a
 	fresh body + controller (+ first-person viewmodel and weapons) for every character
 	and tears it down cleanly on death, reset, or character removal.
+
+	Mechs: MechClient takes over while you pilot. It pauses this on-foot session
+	(session.paused) and hands control back when you eject.
+
+	Matches (MatchConfig.Mode = "Match"): also starts the match HUD and the upgrade bay
+	window. The server spawns your character (CharacterAutoLoads is off).
 ]]
 
 local Players = game:GetService("Players")
@@ -40,6 +46,10 @@ local ITEMS = {
 	Sniper = require(Items:WaitForChild("Sniper")),
 }
 
+local MechClient = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Client"):WaitForChild("MechClient"))
+local MatchFolder = ReplicatedStorage:WaitForChild("Match")
+local MatchConfig = require(MatchFolder:WaitForChild("MatchConfig"))
+
 local player = Players.LocalPlayer
 
 if Config.Camera.FirstPerson then
@@ -61,12 +71,38 @@ local weapons = WeaponController.new(WeaponConfig, {
 local session = nil
 local setupToken = 0
 
+local mechs = MechClient.new({
+	input = input,
+	movementCamera = camera,
+	viewmodel = viewmodel,
+	weapons = weapons,
+	debugHud = hud,
+	getPilot = function()
+		return session
+	end,
+})
+
+-- Match UI (phase timer, scrap, upgrade bay).
+if MatchConfig.Mode == "Match" then
+	local MatchClient = MatchFolder:WaitForChild("Client")
+	local MatchHud = require(MatchClient:WaitForChild("MatchHud"))
+	local ShopWindow = require(MatchClient:WaitForChild("ShopWindow"))
+	local matchHud = MatchHud.new()
+	ShopWindow.new({
+		mechCamera = mechs.camera,
+		notify = function(text)
+			matchHud:Announce(text, Color3.fromRGB(255, 140, 110))
+		end,
+	})
+end
+
 local function teardown()
 	local s = session
 	if not s then
 		return
 	end
 	session = nil
+	mechs:DetachPilot()
 	for _, connection in s.connections do
 		connection:Disconnect()
 	end
@@ -113,6 +149,7 @@ local function setup(character: Model)
 		controller = controller,
 		feedback = feedback,
 		connections = {},
+		paused = false, -- true while piloting a mech (MechClient drives instead)
 	}
 	session = s
 
@@ -121,13 +158,14 @@ local function setup(character: Model)
 	hud:Attach(controller)
 	viewmodel:Attach(controller, character, nil)
 	weapons:Attach(character, controller) -- equips the default slot (knife)
+	mechs:AttachPilot(character, humanoid)
 
 	-- PreSimulation runs right before the physics step: zero input latency, and the
 	-- velocity we write is what the solver integrates this frame.
 	table.insert(
 		s.connections,
 		RunService.PreSimulation:Connect(function(dt)
-			if session ~= s then
+			if session ~= s or s.paused then
 				return
 			end
 			controller:Step(input:Poll(), dt)

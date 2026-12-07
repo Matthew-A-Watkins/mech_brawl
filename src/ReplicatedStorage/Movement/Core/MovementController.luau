@@ -15,6 +15,9 @@
 		body:GetVelocity(): Vector3                 -- raw physics velocity (used for vertical)
 		body:GetMeasuredVelocity(): Vector3         -- velocity from actual position change
 		body:IsObstructed(direction): boolean       -- solid obstacle touching the body that way?
+		body:GetPosition(): Vector3
+		body:ProbeWall(direction, distance) -> RaycastResult?   -- wall beside the body (wall running)
+		body:HeightAboveGround(maxDistance): number -- feet height, math.huge if nothing within range
 		body:GetGravity(): number
 		body:ProbeGround(wasGrounded, suppressed) -> { grounded, normal, floorVelocity, part, material }
 		body:ClipVelocity(planarVelocity, dt): Vector3
@@ -26,6 +29,8 @@
 		body:Face(flatLookVector)
 		body:Passthrough(input)                     -- hand control back to the native controller
 		body:Update(dt)
+		body:Teleport(position)                     -- optional: blink dashes (Dash.Mode = "Blink")
+		body:SweepClearance(direction, distance, radius): number  -- optional: free distance for a blink
 
 	INPUT SNAPSHOT (from MovementInput:Poll()):
 		moveDir: Vector3       camera-relative planar direction, magnitude 0..1
@@ -51,6 +56,8 @@ local States = {
 	Sliding = require(StatesFolder.Sliding),
 	Airborne = require(StatesFolder.Airborne),
 	Dashing = require(StatesFolder.Dashing),
+	WallRunning = require(StatesFolder.WallRunning),
+	Stomping = require(StatesFolder.Stomping),
 }
 
 local function noop() end
@@ -105,8 +112,10 @@ function MovementController.new(body, config)
 	self.coyote = 0
 	self.lastJumpPressTime = -math.huge
 	self.dashBuffer = 0
-	self.dashCooldown = 0
+	self.dashEnergy = config.Dash.Charges -- the dash meter, in charges (fractional while refilling)
+	self.dashRechargeDelay = 0
 	self.dashTimer = 0
+	self.wallRunCooldown = 0
 	self.slideBoostCooldown = 0
 	self.blockedTime = 0
 
@@ -115,9 +124,17 @@ function MovementController.new(body, config)
 	self.airDashesUsed = 0
 	self.dash = nil
 
+	-- Abilities
+	self.jetting = false
+	self.wallNormal = nil -- set while WallRunning
+	self.wallSide = 0 -- -1 = wall on the left, 1 = wall on the right
+	self._pendingVy = nil
+
 	self.lastInput = nil
 	self._pendingLanding = nil
 	self.sprintBlocks = {} -- [reason] = true; any entry prevents sprinting (e.g. firing a gun)
+	self.abilityLocks = {} -- [reason] = true; any entry: no dash, jets or stomp (e.g. EMP stun)
+	self.speedMultipliers = {} -- [reason] = multiplier on ground target speed (slows)
 
 	-- Signals (hook animations, sounds, camera, gameplay here)
 	self.StateChanged = Signal.new() -- (newState, oldState)
@@ -127,6 +144,9 @@ function MovementController.new(body, config)
 	self.DashEnded = Signal.new() -- ()
 	self.SlideStarted = Signal.new() -- (boosted: boolean)
 	self.SlideEnded = Signal.new() -- ()
+	self.JetChanged = Signal.new() -- (jetting: boolean)
+	self.Stomped = Signal.new() -- (position: Vector3, impactSpeed: number) - slam landed
+	self.Blinked = Signal.new() -- (from: Vector3, to: Vector3) - a blink dash teleported us
 
 	self.stateName = "Airborne"
 	self.state = States.Airborne
@@ -172,6 +192,10 @@ function MovementController:Step(input, dt: number)
 	end
 
 	self.vy = body:GetVelocity().Y
+	if self._pendingVy then
+		self.vy = self._pendingVy -- a Launch / impulse this frame overrides measured vertical speed
+		self._pendingVy = nil
+	end
 
 	if self.stateName == "Suspended" then
 		-- Resume from whatever the native controller left us with.
@@ -254,7 +278,7 @@ end
 
 -- Which grounded state should we be in right now?
 function MovementController:ResolveGroundState(input, allowSlide: boolean): string
-	if input.crouchHeld then
+	if input.crouchHeld and self.config.Crouch.Enabled ~= false then
 		if allowSlide and self:CanSlide() then
 			return "Sliding"
 		end
@@ -305,9 +329,34 @@ function MovementController:WantsSprint(input): boolean
 	return true
 end
 
+-- Movement abilities (dash, jets, stomp) can be locked by other systems (stuns).
+function MovementController:SetAbilityLocked(reason: string, locked: boolean)
+	self.abilityLocks[reason] = if locked then true else nil
+	if locked then
+		self:SetJetting(false)
+	end
+end
+
+function MovementController:IsAbilityLocked(): boolean
+	return next(self.abilityLocks) ~= nil
+end
+
+-- Slows: multiplies the ground target speed. nil / 1 removes it.
+function MovementController:SetSpeedMultiplier(reason: string, multiplier: number?)
+	self.speedMultipliers[reason] = if multiplier and multiplier ~= 1 then multiplier else nil
+end
+
+function MovementController:GetSpeedMultiplier(): number
+	local m = 1
+	for _, value in self.speedMultipliers do
+		m *= value
+	end
+	return m
+end
+
 function MovementController:CanDash(): boolean
 	local D = self.config.Dash
-	if not D.Enabled or self.dashCooldown > 0 then
+	if not D.Enabled or self.dashEnergy < 1 - 1e-3 or next(self.abilityLocks) ~= nil then
 		return false
 	end
 	if not self.grounded and (not D.AllowInAir or self.airDashesUsed >= D.MaxAirDashes) then
@@ -321,7 +370,93 @@ function MovementController:WantsDash(): boolean
 end
 
 function MovementController:CanSlide(): boolean
-	return self.velocity.Magnitude >= self.config.Slide.StartSpeed
+	local S = self.config.Slide
+	return S.Enabled ~= false and self.velocity.Magnitude >= S.StartSpeed
+end
+
+-- Dash meter as (current charges, max charges). Current is fractional while refilling.
+function MovementController:GetDashCharges(): (number, number)
+	return self.dashEnergy, self.config.Dash.Charges
+end
+
+-- Spend dash meter (dashes, jets). Refill waits RechargeDelay afterwards.
+function MovementController:SpendDashEnergy(amount: number)
+	self.dashEnergy = math.max(0, self.dashEnergy - amount)
+	self.dashRechargeDelay = self.config.Dash.RechargeDelay or 0
+end
+
+function MovementController:SetJetting(jetting: boolean)
+	if self.jetting == jetting then
+		return
+	end
+	self.jetting = jetting
+	self.JetChanged:Fire(jetting)
+end
+
+-- World-space velocity right now (floor velocity included).
+function MovementController:GetWorldVelocity(): Vector3
+	local planar = self.velocity
+	if self.grounded then
+		planar += Physics.Flatten(self.floorVelocity)
+	end
+	return planar + Vector3.new(0, self.vy, 0)
+end
+
+--[[
+	Throws the body: sets its world velocity (planar + vertical) and puts it in the air.
+	Used for ejecting, knockback, launch pads. AddImpulse adds to the current velocity.
+]]
+function MovementController:Launch(velocity: Vector3)
+	self.velocity = Physics.Flatten(velocity)
+	self.vy = velocity.Y
+	self._pendingVy = velocity.Y
+	self.grounded = false
+	self.floorVelocity = ZERO
+	self.floorPart = nil
+	self.groundNormal = UP
+	self.jumpLock = self.config.Jump.GroundIgnoreTime
+	self.coyote = 0
+	if self.stateName ~= "Airborne" and self.stateName ~= "Suspended" then
+		self:SetState("Airborne", self.lastInput)
+	end
+	self.body:Jump(math.max(velocity.Y, 0))
+end
+
+function MovementController:AddImpulse(impulse: Vector3)
+	self:Launch(self:GetWorldVelocity() + impulse)
+end
+
+--[[
+	Wall running: looks for a wall beside the direction of travel that we're moving
+	roughly parallel to. Returns (result, flatNormal, side) or nil.
+]]
+function MovementController:FindWallRunWall(input)
+	local W = self.config.WallRun
+	if not W.Enabled or self.wallRunCooldown > 0 then
+		return nil
+	end
+	local v = self.velocity
+	local speed = v.Magnitude
+	if speed < W.MinSpeed then
+		return nil
+	end
+	if self.body:HeightAboveGround(W.MinHeight + 0.5) < W.MinHeight then
+		return nil
+	end
+	local dir = v / speed
+	local right = Vector3.new(-dir.Z, 0, dir.X)
+	local maxDot = math.sin(math.rad(W.MaxAngle))
+	for _, side in { 1, -1 } do
+		local result = self.body:ProbeWall(right * side, W.ProbeDistance)
+		if result and math.abs(result.Normal.Y) < 0.3 then
+			local normal = Physics.Flatten(result.Normal).Unit
+			local pushingAway = input and input.moveDir:Dot(normal) > 0.5
+			if math.abs(dir:Dot(normal)) < maxDot and not pushingAway then
+				return result, normal, side
+			end
+		end
+	end
+	return nil
 end
 
 function MovementController:CanStand(): boolean
@@ -412,7 +547,7 @@ function MovementController:GroundMove(input, targetSpeed: number, dt: number)
 	end
 
 	local wishDir = wish / wish.Magnitude
-	targetSpeed *= wishMag
+	targetSpeed *= wishMag * self:GetSpeedMultiplier()
 
 	if speed > targetSpeed + 0.01 then
 		local dir = v / speed
@@ -476,7 +611,14 @@ function MovementController:_tickTimers(dt: number)
 	self.jumpLock = dec(self.jumpLock)
 	self.coyote = dec(self.coyote)
 	self.dashBuffer = dec(self.dashBuffer)
-	self.dashCooldown = dec(self.dashCooldown)
+	self.wallRunCooldown = dec(self.wallRunCooldown)
+	-- Dash meter refill (paused while jets burn and for RechargeDelay after spending).
+	local D = self.config.Dash
+	if self.dashRechargeDelay > 0 then
+		self.dashRechargeDelay = dec(self.dashRechargeDelay)
+	elseif not self.jetting and self.dashEnergy < D.Charges then
+		self.dashEnergy = math.min(D.Charges, self.dashEnergy + dt / D.Cooldown)
+	end
 	self.dashTimer = dec(self.dashTimer)
 	self.slideBoostCooldown = dec(self.slideBoostCooldown)
 	self.stateTime += dt
@@ -503,6 +645,7 @@ function MovementController:_updateGrounding(probe)
 		if not was then
 			-- Landed: world velocity -> floor-relative velocity.
 			self.lastAirDuration = self.airTime
+			self:SetJetting(false)
 			self.velocity = Physics.Flatten(self.velocity - probe.floorVelocity)
 			self.groundTime = 0
 			self.airDashesUsed = 0
@@ -574,7 +717,18 @@ function MovementController:_detectBlocked(dt: number)
 end
 
 function MovementController:Destroy()
-	for _, key in { "StateChanged", "Jumped", "Landed", "DashStarted", "DashEnded", "SlideStarted", "SlideEnded" } do
+	for _, key in {
+		"StateChanged",
+		"Jumped",
+		"Landed",
+		"DashStarted",
+		"DashEnded",
+		"SlideStarted",
+		"SlideEnded",
+		"JetChanged",
+		"Stomped",
+		"Blinked",
+	} do
 		self[key]:DisconnectAll()
 	end
 	self.body = nil

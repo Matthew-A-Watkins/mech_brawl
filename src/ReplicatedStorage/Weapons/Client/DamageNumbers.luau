@@ -6,7 +6,8 @@
 	Floating damage numbers above whatever you hit. Hits on the same target while its
 	number is still showing ADD UP, so a spray or a body-then-head combo shows the total
 	you dealt. Each hit pops the number; it fades out WeaponConfig.DamageNumbers.LingerTime
-	after your last hit. Colour: white body, yellow head, grey limb, red on a kill.
+	after your last hit. Colour: white body, yellow head / mech vent, grey limb, cyan
+	cockpit shield, orange pilot (through the cockpit), red on a kill.
 
 	Driven only by server-confirmed damage (WeaponServer's HitConfirmed), so the numbers
 	are exactly what the target lost.
@@ -53,6 +54,16 @@ function DamageNumbers:_colorFor(zone: string, killed: boolean): Color3
 		return C.HeadColor
 	elseif zone == "Limb" then
 		return C.LimbColor
+	elseif zone == "Weak" then
+		return C.WeakColor
+	elseif zone == "Shield" then
+		return C.ShieldColor
+	elseif zone == "Pilot" then
+		return C.PilotColor
+	elseif zone == "Burn" then
+		return C.BurnColor or C.BodyColor
+	elseif zone == "Deflect" then
+		return C.DeflectColor or C.BodyColor
 	end
 	return C.BodyColor
 end

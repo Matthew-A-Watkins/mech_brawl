@@ -7,6 +7,10 @@
 	in the air (flat, no gravity). Exits with max(entry speed, Dash.ExitSpeed) so a
 	dash redirects momentum without ever slowing a fast player down. A grounded dash
 	can be jump-cancelled.
+
+	Dash.Mode = "Blink" (mech kit): instead of a burst, the body teleports up to
+	BlinkDistance along the dash direction (stopping short of walls) and leaves at
+	max(entry speed, BlinkExitSpeed). The state ends the same frame.
 ]]
 
 local Dashing = {
@@ -27,6 +31,27 @@ function Dashing.Enter(ctrl, input, _previous)
 	end
 
 	local entrySpeed = ctrl.velocity.Magnitude
+
+	if D.Mode == "Blink" and ctrl.body.Teleport then
+		local body = ctrl.body
+		local from = body:GetPosition()
+		local distance = body:SweepClearance(dir, D.BlinkDistance, D.BlinkRadius)
+		local to = from + dir * distance
+		body:Teleport(to)
+		local exitSpeed = math.max(entrySpeed, D.BlinkExitSpeed or D.ExitSpeed)
+		ctrl.dash = { dir = dir, speed = exitSpeed, entrySpeed = exitSpeed, finished = false, blink = true }
+		ctrl.dashTimer = 0 -- over this frame
+		ctrl:SpendDashEnergy(1)
+		ctrl.dashBuffer = 0
+		if not ctrl.grounded then
+			ctrl.airDashesUsed += 1
+		end
+		ctrl.velocity = dir * exitSpeed
+		ctrl.DashStarted:Fire(dir)
+		ctrl.Blinked:Fire(from, to)
+		return
+	end
+
 	local speed = math.min(math.max(D.Speed, entrySpeed + D.MinGain), C.Caps.HardCap)
 
 	ctrl.dash = {
@@ -36,7 +61,7 @@ function Dashing.Enter(ctrl, input, _previous)
 		finished = false,
 	}
 	ctrl.dashTimer = D.Duration
-	ctrl.dashCooldown = D.Cooldown
+	ctrl:SpendDashEnergy(1)
 	ctrl.dashBuffer = 0
 	if not ctrl.grounded then
 		ctrl.airDashesUsed += 1
