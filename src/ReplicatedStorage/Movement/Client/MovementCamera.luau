@@ -85,6 +85,8 @@ function MovementCamera.new(config)
 
 	self._applied = CFrame.identity
 	self._lastResult = nil
+	self.lookScale = 1
+	self._preLook = nil
 
 	RunService:BindToRenderStep(BIND_RESTORE, Enum.RenderPriority.Camera.Value - 1, function()
 		self:_restore()
@@ -129,6 +131,13 @@ function MovementCamera:SetAim(fov: number?, alpha: number)
 	self.aimAlpha = math.clamp(alpha, 0, 1)
 end
 
+-- Scales how far the mouse turns the view (1 = normal). Used for zoomed aiming.
+-- Applied to the default camera's own rotation each frame, so it doesn't depend on
+-- UserInputService.MouseDeltaSensitivity.
+function MovementCamera:SetLookSensitivity(scale: number)
+	self.lookScale = math.max(scale, 0)
+end
+
 -- Brief field-of-view punch (degrees, peak) - heavy weapons use this on each shot.
 function MovementCamera:FovPunch(degrees: number)
 	self.fovSpring:Kick(degrees)
@@ -154,6 +163,7 @@ function MovementCamera:Detach()
 	self.tilt = 0
 	self.drop = 0
 	self.aimAlpha = 0
+	self.lookScale = 1
 	self.pitchSpring:Reset()
 	self.fovSpring:Reset()
 	self.yawSpring:Reset()
@@ -161,14 +171,40 @@ end
 
 function MovementCamera:_restore()
 	local camera = Workspace.CurrentCamera
-	if not camera or not self._lastResult then
+	if not camera then
 		return
 	end
 	-- Only undo our offset if nobody else has overwritten the camera since we applied it.
-	if camera.CFrame:FuzzyEq(self._lastResult, 1e-4) then
+	if self._lastResult and camera.CFrame:FuzzyEq(self._lastResult, 1e-4) then
 		camera.CFrame = camera.CFrame * self._applied:Inverse()
 	end
 	self._lastResult = nil
+	-- Remember where the view points before the default camera turns it this frame.
+	self._preLook = if self.lookScale ~= 1 then camera.CFrame.LookVector else nil
+end
+
+local function yawPitch(look: Vector3): (number, number)
+	return math.atan2(-look.X, -look.Z), math.asin(math.clamp(look.Y, -1, 1))
+end
+
+-- The default camera keeps its rotation in Camera.CFrame, so scaling the turn it just
+-- made (and writing it back) scales mouse sensitivity for the next frame too.
+function MovementCamera:_scaleLook(camera: Camera)
+	local before = self._preLook
+	self._preLook = nil
+	if not before or self.lookScale == 1 then
+		return
+	end
+	local yaw0, pitch0 = yawPitch(before)
+	local yaw1, pitch1 = yawPitch(camera.CFrame.LookVector)
+	local deltaYaw = (yaw1 - yaw0 + math.pi) % (2 * math.pi) - math.pi
+	local yaw = yaw0 + deltaYaw * self.lookScale
+	local pitch = math.clamp(pitch0 + (pitch1 - pitch0) * self.lookScale, math.rad(-80), math.rad(80))
+
+	-- Rotate about the focus so third person keeps orbiting the character.
+	local focus = camera.Focus.Position
+	local distance = (camera.CFrame.Position - focus).Magnitude
+	camera.CFrame = CFrame.new(focus) * CFrame.fromEulerAnglesYXZ(pitch, yaw, 0) * CFrame.new(0, 0, distance)
 end
 
 function MovementCamera:_apply(dt: number)
@@ -178,6 +214,8 @@ function MovementCamera:_apply(dt: number)
 	end
 	local C = self.config.Camera
 	local controller = self.controller
+
+	self:_scaleLook(camera)
 
 	self.pitchSpring:Update(dt)
 	self.fovSpring:Update(dt)

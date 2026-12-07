@@ -246,7 +246,7 @@ Press R to reload, or it starts automatically when you pull the trigger on empty
 - Bob, sway and movement poses drop to 15% for a steady sight, and gun kicks are halved.
 - Spread drops to 30% and view recoil to 60%.
 - The crosshair fades out.
-- Mouse sensitivity scales with the zoom so turning feels the same.
+- Mouse sensitivity scales with the zoom so turning feels the same. Each weapon's `Aim.Sensitivity` multiplies on top (the sniper scope uses 0.75 for finer aim).
 
 You can't aim while drawing or reloading. Tune it in `WeaponConfig.Weapons.Rifle.Aim` and `ViewmodelConfig.Aim`. Any weapon gets ADS by adding an `Aim` table to its stats and an `Aim.Hold` to its item.
 
@@ -264,6 +264,15 @@ You can't aim while drawing or reloading. Tune it in `WeaponConfig.Weapons.Rifle
 Other players see your bullets, and you get a hit marker when the server confirms: yellow for a headshot, red for a kill. All tolerances are in `WeaponConfig.Server`.
 
 **Sounds:** fill in `WeaponConfig.Sounds`. Each gun has fire, dry fire, draw, magazine out/in and slide/bolt rack. The knife has draw, swing, flesh hit and wall hit. Empty ids are silent.
+
+The gun fire sounds and the jetpack dash are original effects synthesized by `tools/generate_sfx.py` (`python tools/generate_sfx.py`) into `assets/sfx/`. To use them, import the WAVs in Studio (**View → Asset Manager → Bulk Import**), copy each one's asset id, and paste it as `"rbxassetid://<id>"`:
+
+| File | Goes in |
+|---|---|
+| `dash_jetpack.wav` | `MovementConfig.Feedback.Sounds.DashWhoosh` |
+| `sniper_laser.wav` | `WeaponConfig.Sounds.Sniper.Fire` |
+| `rifle_pulse.wav` | `WeaponConfig.Sounds.Rifle.Fire` |
+| `pistol_blaster.wav` | `WeaponConfig.Sounds.Pistol.Fire` |
 
 **Adding a weapon:**
 1. Add its stats under `WeaponConfig.Weapons`.

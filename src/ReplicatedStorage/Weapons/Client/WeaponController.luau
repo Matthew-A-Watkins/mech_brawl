@@ -134,7 +134,6 @@ function WeaponController.new(config, deps)
 	self.triggerHeld = false
 	self.aimHeld = false
 	self.aimToggled = false
-	self.baseSensitivity = nil
 	self.swingIndex = 0
 	self._connections = {}
 	self:_resetWeaponState()
@@ -559,6 +558,10 @@ function WeaponController:_tryFire(fromHold: boolean)
 	self.blowbackTimer = 0
 	self.flashTimer = self.config.Effects.MuzzleFlashTime
 	self.viewmodel:SetGroupVisible("Flash", true)
+	local fireSound = self.sounds[id] and self.sounds[id].Fire
+	if fireSound then
+		fireSound.PlaybackSpeed = 1 + randomSigned(self.config.Effects.FirePitchVariation)
+	end
 	self:_weaponSound("Fire")
 	self.hud:SetAmmo(self.ammo[id], def.MagazineSize)
 
@@ -733,25 +736,16 @@ function WeaponController:_applyAim()
 	self.hud:SetScope(overlay)
 	self.viewmodel:SetHidden(overlay)
 
-	if not self.config.Aiming.ScaleSensitivity then
-		return
-	end
-	if alpha > 0 and aim then
-		self.baseSensitivity = self.baseSensitivity or UserInputService.MouseDeltaSensitivity
-		-- Scale by the zoom so the same mouse movement covers the same part of the screen.
+	local scale = 1
+	if alpha > 0 and aim and self.config.Aiming.ScaleSensitivity then
+		-- Scale by the zoom so the same mouse movement covers the same part of the screen,
+		-- then by the weapon's own multiplier.
 		local baseFov = if self.movement then self.movement.config.Camera.BaseFov else 70
 		local ratio = math.tan(math.rad(aim.Fov) / 2) / math.tan(math.rad(baseFov) / 2)
-		local scale = 1 + (ratio - 1) * alpha
-		pcall(function()
-			UserInputService.MouseDeltaSensitivity = self.baseSensitivity * scale
-		end)
-	elseif self.baseSensitivity then
-		local base = self.baseSensitivity
-		self.baseSensitivity = nil
-		pcall(function()
-			UserInputService.MouseDeltaSensitivity = base
-		end)
+		local target = ratio * (aim.Sensitivity or 1)
+		scale = 1 + (target - 1) * alpha
 	end
+	self.camera:SetLookSensitivity(scale)
 end
 
 --------------------------------------------------------------------------------
