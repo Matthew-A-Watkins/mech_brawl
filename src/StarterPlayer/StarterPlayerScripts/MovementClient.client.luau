@@ -1,0 +1,164 @@
+--[[
+	MovementClient
+	Type:     LocalScript
+	Location: StarterPlayer > StarterPlayerScripts > MovementClient
+
+	Bootstrap. Lives in StarterPlayerScripts so it persists across respawns; builds a
+	fresh body + controller (+ first-person viewmodel and weapons) for every character
+	and tears it down cleanly on death, reset, or character removal.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local Movement = ReplicatedStorage:WaitForChild("Movement")
+local Config = require(Movement:WaitForChild("MovementConfig"))
+local MovementController = require(Movement:WaitForChild("Core"):WaitForChild("MovementController"))
+local CharacterBody = require(Movement:WaitForChild("Bodies"):WaitForChild("CharacterBody"))
+local Client = Movement:WaitForChild("Client")
+local MovementInput = require(Client:WaitForChild("MovementInput"))
+local MovementCamera = require(Client:WaitForChild("MovementCamera"))
+local MovementFeedback = require(Client:WaitForChild("MovementFeedback"))
+local MovementDebugHud = require(Client:WaitForChild("MovementDebugHud"))
+
+local Viewmodel = ReplicatedStorage:WaitForChild("Viewmodel")
+local ViewmodelConfig = require(Viewmodel:WaitForChild("ViewmodelConfig"))
+local ViewmodelController = require(Viewmodel:WaitForChild("ViewmodelController"))
+local Items = Viewmodel:WaitForChild("Items")
+
+local Weapons = ReplicatedStorage:WaitForChild("Weapons")
+local WeaponConfig = require(Weapons:WaitForChild("WeaponConfig"))
+local WeaponController = require(Weapons:WaitForChild("Client"):WaitForChild("WeaponController"))
+
+-- Viewmodel item for each weapon id in WeaponConfig.Loadout.
+local ITEMS = {
+	Knife = require(Items:WaitForChild("Knife")),
+	Pistol = require(Items:WaitForChild("Pistol")),
+	Rifle = require(Items:WaitForChild("Rifle")),
+	Sniper = require(Items:WaitForChild("Sniper")),
+}
+
+local player = Players.LocalPlayer
+
+if Config.Camera.FirstPerson then
+	player.CameraMode = Enum.CameraMode.LockFirstPerson
+end
+
+-- Persistent (survive respawns)
+local input = MovementInput.new(Config)
+local camera = MovementCamera.new(Config)
+local hud = MovementDebugHud.new(Config)
+local viewmodel = ViewmodelController.new(ViewmodelConfig)
+local weapons = WeaponController.new(WeaponConfig, {
+	viewmodel = viewmodel,
+	camera = camera,
+	items = ITEMS,
+})
+
+-- Per-character session
+local session = nil
+local setupToken = 0
+
+local function teardown()
+	local s = session
+	if not s then
+		return
+	end
+	session = nil
+	for _, connection in s.connections do
+		connection:Disconnect()
+	end
+	weapons:Detach()
+	viewmodel:Detach()
+	camera:Detach()
+	hud:Detach()
+	s.feedback:Destroy()
+	s.controller:Destroy()
+	s.body:Destroy()
+end
+
+local function setup(character: Model)
+	teardown()
+	setupToken += 1
+	local token = setupToken
+
+	local function stale()
+		return token ~= setupToken or player.Character ~= character
+	end
+
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	local root = character:WaitForChild("HumanoidRootPart", 10)
+	if stale() or not humanoid or not root then
+		return
+	end
+	while not character:IsDescendantOf(Workspace) do
+		character.AncestryChanged:Wait()
+		if stale() then
+			return
+		end
+	end
+	if humanoid.Health <= 0 then
+		return
+	end
+
+	local body = CharacterBody.new(character, Config)
+	local controller = MovementController.new(body, Config)
+	local feedback = MovementFeedback.new(controller, body, Config)
+
+	local s = {
+		character = character,
+		body = body,
+		controller = controller,
+		feedback = feedback,
+		connections = {},
+	}
+	session = s
+
+	input:OnCharacterAdded()
+	camera:Attach(controller, humanoid)
+	hud:Attach(controller)
+	viewmodel:Attach(controller, character, nil)
+	weapons:Attach(character, controller) -- equips the default slot (knife)
+
+	-- PreSimulation runs right before the physics step: zero input latency, and the
+	-- velocity we write is what the solver integrates this frame.
+	table.insert(
+		s.connections,
+		RunService.PreSimulation:Connect(function(dt)
+			if session ~= s then
+				return
+			end
+			controller:Step(input:Poll(), dt)
+			feedback:Update(dt)
+		end)
+	)
+	table.insert(
+		s.connections,
+		humanoid.Died:Connect(function()
+			if session == s then
+				teardown()
+			end
+		end)
+	)
+	table.insert(
+		s.connections,
+		character.AncestryChanged:Connect(function(_, parent)
+			if parent == nil and session == s then
+				teardown()
+			end
+		end)
+	)
+end
+
+player.CharacterAdded:Connect(setup)
+player.CharacterRemoving:Connect(function(character)
+	if session and session.character == character then
+		teardown()
+	end
+end)
+
+if player.Character then
+	task.spawn(setup, player.Character)
+end

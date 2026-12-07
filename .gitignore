@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Claude Code local (per-machine) settings
+.claude/settings.local.json
+
+# Roblox place files and Studio lock files.
+# Source of truth is src/ (synced into Studio with Rojo), not the place file.
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+
+# Rojo / tooling output
+sourcemap.json

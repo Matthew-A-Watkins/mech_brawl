@@ -1,0 +1,35 @@
+{
+  "name": "mech_brawler",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Movement": {
+        "$path": "src/ReplicatedStorage/Movement"
+      },
+      "Viewmodel": {
+        "$path": "src/ReplicatedStorage/Viewmodel"
+      },
+      "Weapons": {
+        "$path": "src/ReplicatedStorage/Weapons"
+      }
+    },
+    "ServerScriptService": {
+      "Movement": {
+        "$path": "src/ServerScriptService/Movement"
+      },
+      "TestArena": {
+        "$path": "src/ServerScriptService/TestArena.server.luau"
+      },
+      "Weapons": {
+        "$path": "src/ServerScriptService/Weapons"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "MovementClient": {
+          "$path": "src/StarterPlayer/StarterPlayerScripts/MovementClient.client.luau"
+        }
+      }
+    }
+  }
+}
