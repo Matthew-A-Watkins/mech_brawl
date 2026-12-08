@@ -29,6 +29,8 @@
 	                terminal: BasePart, turretPosition, color, folder, shield } },
 	    crystalSpots = { CFrame },                -- inside buildings + the square
 	    doors = { { inside: Vector3, outside: Vector3 } },   -- grunts come out of these
+	    depositSpots = { CFrame },                -- out in the open: streets, plazas, lots
+	    cityHalfSize = Vector2,                   -- for "how central is this spot"
 	    townCenter }
 
 	Note: this clears Workspace.Terrain when the match starts.
@@ -335,7 +337,7 @@ local function car(parent: Instance, cframe: CFrame)
 	model.Parent = parent
 	local burnt = rng:NextNumber() < 0.15
 	local color = if burnt then Color3.fromRGB(38, 34, 32) else pick(COLORS.Cars):Lerp(Color3.fromRGB(150, 140, 120), rng:NextNumber(0.1, 0.3)) -- dusty
-	local pose = cframe * CFrame.new(0, 0.1, 0) -- a hair above the surface
+	local pose = cframe * CFrame.new(0, 0.15, 0) -- a hair above the surface
 	local roll = rng:NextNumber()
 	if roll < 0.05 then
 		-- On its roof: the cabin top (4.5 up) rests on the ground.
@@ -978,13 +980,22 @@ function MapBuilder.Build()
 	local innerHalfD = (rows * BD + (rows - 1) * S) / 2
 	local cityHalfW = innerHalfW + S
 	local cityHalfD = innerHalfD + S
-	-- Streets are terrain asphalt (no grass growing through them; the grass stays outside).
-	terrain:FillBlock(
-		CFrame.new(O + Vector3.new(0, -2, 0)),
-		Vector3.new(math.ceil(cityHalfW / 2) * 4, 4, math.ceil(cityHalfD / 2) * 4),
-		Enum.Material.Asphalt
-	)
-	terrain:SetMaterialColor(Enum.Material.Asphalt, Color3.fromRGB(70, 68, 66))
+	-- Streets: a real part with its top exactly at y = 0, NOT terrain. Smooth terrain
+	-- doesn't draw its surface exactly where it's filled (it sits a little above), which
+	-- buried the bottom of every prop placed at ground level. The terrain under the city
+	-- is cut away (voxel-aligned, so no half-filled voxels at the edge) and the slab
+	-- fills the hole exactly; the grass stays outside.
+	local slabHalfW = math.ceil(cityHalfW / 4) * 4
+	local slabHalfD = math.ceil(cityHalfD / 4) * 4
+	local slabSize = Vector3.new(slabHalfW * 2, 4, slabHalfD * 2)
+	terrain:FillBlock(CFrame.new(O + Vector3.new(0, -2, 0)), slabSize, Enum.Material.Air)
+	part(root, {
+		Name = "Streets",
+		Size = slabSize,
+		CFrame = CFrame.new(O + Vector3.new(0, -2, 0)),
+		Color = COLORS.Road,
+		Material = Enum.Material.Asphalt,
+	})
 	-- Dry, scorched colours for the wasteland.
 	terrain:SetMaterialColor(Enum.Material.Grass, Color3.fromRGB(112, 108, 72))
 	terrain:SetMaterialColor(Enum.Material.Rock, Color3.fromRGB(102, 96, 90))
@@ -1026,7 +1037,7 @@ function MapBuilder.Build()
 	end
 
 	-- Bases.
-	local layout = { bases = {}, crystalSpots = {}, doors = {}, townCenter = O }
+	local layout = { bases = {}, crystalSpots = {}, doors = {}, depositSpots = {}, townCenter = O }
 	local basesFolder = folder("Bases", root)
 	local shieldsFolder = folder("SpawnShields", root)
 	local baseCenters = {}
@@ -1670,6 +1681,40 @@ function MapBuilder.Build()
 		local burning = anchor(spot + Vector3.new(0, 1, 0))
 		fire(burning)
 		smoke(burning, false)
+	end
+
+	-- Scrap deposit spots: down the middle of the streets (the curbs have the cars),
+	-- plus a cluster around the dead centre so the richest tiers have somewhere to grow.
+	-- Economy picks the tier from how central the spot is.
+	layout.cityHalfSize = Vector2.new(cityHalfW, cityHalfD)
+	for _ = 1, Map.DepositSpots or 160 do
+		local x, z
+		if rng:NextNumber() < 0.5 then
+			x = streetXs[rng:NextInteger(1, #streetXs)] + rng:NextNumber(-8, 8)
+			z = rng:NextNumber(-cityHalfD + 12, cityHalfD - 12)
+		else
+			x = rng:NextNumber(-cityHalfW + 12, cityHalfW - 12)
+			z = streetZs[rng:NextInteger(1, #streetZs)] + rng:NextNumber(-8, 8)
+		end
+		table.insert(layout.depositSpots, CFrame.new(O + Vector3.new(x, 0, z)))
+	end
+	local nearestX, nearestZ = streetXs[1], streetZs[1]
+	for _, x in streetXs do
+		if math.abs(x) < math.abs(nearestX) then
+			nearestX = x
+		end
+	end
+	for _, z in streetZs do
+		if math.abs(z) < math.abs(nearestZ) then
+			nearestZ = z
+		end
+	end
+	for k = 1, 8 do
+		-- Along whichever street runs closest to the centre, within ~50 studs of it.
+		local along = rng:NextNumber(-50, 50)
+		local across = rng:NextNumber(-8, 8)
+		local spot = if k % 2 == 0 then Vector3.new(nearestX + across, 0, along) else Vector3.new(along, 0, nearestZ + across)
+		table.insert(layout.depositSpots, CFrame.new(O + spot))
 	end
 
 	return layout

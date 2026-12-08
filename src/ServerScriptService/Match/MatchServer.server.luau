@@ -494,7 +494,11 @@ local function startMatch()
 	for _, door in layout.doors do
 		table.insert(scrapSpots, door.outside)
 	end
-	Economy.Start(layout.crystalSpots, scrapSpots)
+	Economy.Start(layout.crystalSpots, scrapSpots, {
+		spots = layout.depositSpots,
+		center = layout.townCenter,
+		halfSize = layout.cityHalfSize,
+	})
 	Turrets.Start(layout, api)
 	Creeps.Start(layout.doors, api)
 	MatchFolder:SetAttribute("Winner", "")

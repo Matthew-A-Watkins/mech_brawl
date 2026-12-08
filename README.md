@@ -388,6 +388,16 @@ You can get in and out of your mech any time (E). There's no repair except Repai
 **Scrap.**
 - **Crystals** grow at random spots in the city, mostly inside the buildings (32 at a time). Shoot or knife one apart (120 HP) and it bursts into 40 scrap worth of shards. A new crystal grows somewhere random a minute later.
 - **Loose scrap:** 24 piles of 20 lie outside building doors in the streets and alleys, topped back up every 20s.
+- **Scrap deposits:** glowing ore mounds in the middle of the streets (22 at a time). Shoot or punch one open and it bursts into shards in its colour. The richer the tier, the closer to the centre it grows:
+
+  | Tier | Scrap | HP | Where |
+  |---|---|---|---|
+  | Blue | 30 | 100 | Mostly the outer streets |
+  | Green | 70 | 180 | Mid-city |
+  | Red | 160 | 340 | Toward the centre (sparkles) |
+  | Yellow | 420 | 750 | Dead centre only; one at a time, regrows there 2 min after it's cracked |
+
+  A cracked deposit regrows somewhere random after 75s. Tiers, odds by distance (`Bands`) and counts are in `MatchConfig.Deposits`.
 - **Hoarding:** your unspent scrap (carried + banked) makes you a target. Over 800 you glow for everyone else; at 1000 or more you're visible through walls. Your HUD warns you when it's you (`Economy.GlowAbove` / `RevealAt`).
 - **Grunts** walk out of the city's building doors and patrol the street outside. They shoot slow laser bursts you can strafe and hide from, and drop 20 scrap when killed. A replacement comes out of a random building 25s later.
 - Walking over shards (or driving over them in your mech) **carries** them. Carried scrap **banks** the moment you're back inside your base. Only banked scrap can be spent. **Dying drops everything you carry.** There's no passive income.
@@ -405,7 +415,7 @@ You can get in and out of your mech any time (E). There's no repair except Repai
 **Base turrets.** Each base has an indestructible turret that fires a slow laser every 0.5s at any other player's pilot or mech inside the base. It aims where you are, not where you're going, so keep moving. It's on during prep only (`Turret.ActiveInBattle`).
 
 **AI opponents** fill empty slots, and hand theirs over to a player who joins during prep.
-- **Prep:** they path to the nearest crystal, harvest it, grab shards, head home once carrying about 120 (or near the end of prep) and buy random upgrades.
+- **Prep:** they path to the nearest crystal or deposit (a richer one is worth a detour), harvest it, grab shards, head home once carrying about 120 (or near the end of prep) and buy random upgrades.
 - **Battle:** they climb into their mech and hunt the nearest enemy, circle-strafing and dashing. If they have no mech, they go and steal the nearest empty one, and fight on foot if there isn't one.
 - **Movement:** smooth pathing (resuming from where they are, following waypoints every frame), constraint-based mech turning, and proper walk / run / idle animations (`NpcAnimation`, also used by grunts).
 - **Limits:** they only buy parts they can use (hull / gatling / dash stars, Fortified, Electrified, Scorch Dash) and never use specials.

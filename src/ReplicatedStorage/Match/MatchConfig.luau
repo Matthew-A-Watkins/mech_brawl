@@ -95,6 +95,7 @@ MatchConfig.Map = {
 	-- coming in from outside (you can still walk through it, and shoot out). They drop
 	-- when the battle starts.
 	SpawnShieldRadius = 90,
+	DepositSpots = 160, -- Candidate spots for scrap deposits along the streets (see Deposits).
 }
 
 --------------------------------------------------------------------------------
@@ -119,6 +120,32 @@ MatchConfig.Economy = {
 	-- Hoarding: unspent scrap (carried + banked) makes you a target.
 	GlowAbove = 800, -- Over this you glow (everyone can see you more easily)...
 	RevealAt = 1000, -- ...at this or more you're visible through walls.
+}
+
+--------------------------------------------------------------------------------
+-- SCRAP DEPOSITS: glowing ore mounds out in the open (streets, middle of the road).
+-- Shoot or punch one to crack it into shards. The richer the tier, the more central
+-- it grows: blue around the edge of the city, yellow only in the dead centre.
+--------------------------------------------------------------------------------
+MatchConfig.Deposits = {
+	Active = 22, -- Deposits in the city at once.
+	RespawnTime = 75, -- A cracked deposit regrows somewhere random after this.
+	Tiers = {
+		-- value = scrap it bursts into; shards = how many pieces; scale = model size.
+		Blue = { value = 30, health = 100, shards = 3, scale = 1, color = Color3.fromRGB(70, 150, 255) },
+		Green = { value = 70, health = 180, shards = 4, scale = 1.25, color = Color3.fromRGB(80, 230, 110) },
+		Red = { value = 160, health = 340, shards = 6, scale = 1.55, color = Color3.fromRGB(255, 70, 60) },
+		Yellow = { value = 420, health = 750, shards = 10, scale = 2, color = Color3.fromRGB(255, 215, 50), maxAlive = 1, respawnTime = 120 },
+	},
+	-- Yellow is the jackpot: one at a time, always regrowing in the dead centre.
+	-- Tier odds by distance from the centre (0 = dead centre, 1 = edge of the city).
+	-- The first band whose `upTo` is >= the spot's distance is used.
+	Bands = {
+		{ upTo = 0.18, weights = { Blue = 0, Green = 0.15, Red = 0.4, Yellow = 0.45 } },
+		{ upTo = 0.4, weights = { Blue = 0.15, Green = 0.45, Red = 0.4, Yellow = 0 } },
+		{ upTo = 0.7, weights = { Blue = 0.5, Green = 0.42, Red = 0.08, Yellow = 0 } },
+		{ upTo = math.huge, weights = { Blue = 0.88, Green = 0.12, Red = 0, Yellow = 0 } },
+	},
 }
 
 --------------------------------------------------------------------------------

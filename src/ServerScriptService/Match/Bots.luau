@@ -390,12 +390,13 @@ function Bots:_prep(t: number, root: BasePart)
 		return
 	end
 
-	-- Then the nearest crystal.
-	local nearest, nearestDistance = nil, math.huge
+	-- Then the best crystal or deposit: nearest, but a richer one is worth a detour.
+	local nearest, nearestDistance, bestScore = nil, math.huge, math.huge
 	for _, crystal in Economy.Crystals() do
 		local d = (crystal.position - root.Position).Magnitude
-		if d < nearestDistance then
-			nearest, nearestDistance = crystal, d
+		local score = d / math.sqrt(math.max(crystal.value or 40, 1) / 40)
+		if score < bestScore then
+			nearest, nearestDistance, bestScore = crystal, d, score
 		end
 	end
 	if not nearest then
