@@ -107,7 +107,7 @@ function KitClient:Attach(mech: Model, character: Model, controller, loadout, mo
 	table.insert(
 		s.connections,
 		controller.Blinked:Connect(function(from, to)
-			self.effects:Blink(from, to)
+			self.effects:Blink(from, to, (s.mech and s.mech:GetAttribute("KitMovementStars")) or 1)
 			self.remotes.Effect:FireServer("Blink", from, to)
 			self.camera:FovPunch(6)
 			self.play("Blink")
@@ -310,7 +310,9 @@ function KitClient:_updateLocking(dt: number)
 		self:_fireRockets()
 		return
 	end
-	if #locking.targets < R.MaxTargets then
+	-- As many locks as the volley has rockets (more with Special stars).
+	local maxLocks = MechKit.RocketVolley(s.mech:GetAttribute("KitSpecialStars")).count
+	if #locking.targets < maxLocks then
 		local camera = Workspace.CurrentCamera.CFrame
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Exclude
@@ -363,7 +365,9 @@ function KitClient:_updateCharge()
 		return
 	end
 	local t = os.clock() - charge.started
-	self.camera:Kick(Vector3.new((math.random() - 0.5) * 0.15 * t, (math.random() - 0.5) * 0.15 * t, 0))
+	-- The charge builds into a violent shudder.
+	local build = (t / L.ChargeTime) ^ 2
+	self.camera:Kick(Vector3.new((math.random() - 0.5) * 0.5 * build, (math.random() - 0.5) * 0.5 * build, (math.random() - 0.5) * 0.3 * build))
 	if t >= L.ChargeTime then
 		s.charge = nil
 		s.controller:SetSpeedMultiplier("Laser", nil)
@@ -378,8 +382,8 @@ function KitClient:_updateCharge()
 		local direction = (target - origin)
 		direction = if direction.Magnitude > 1 then direction.Unit else camera.LookVector
 		self.remotes.Ability:FireServer("Fire", { origin = origin, direction = direction })
-		self.camera:Kick(Vector3.new(-4, 0, 0))
-		self.camera:FovPunch(8)
+		self.camera:Kick(Vector3.new(-9, (math.random() - 0.5) * 3, (math.random() - 0.5) * 4))
+		self.camera:FovPunch(14)
 		self.play("Laser")
 	end
 end

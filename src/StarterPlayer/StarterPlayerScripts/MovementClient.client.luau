@@ -28,6 +28,7 @@ local MovementInput = require(Client:WaitForChild("MovementInput"))
 local MovementCamera = require(Client:WaitForChild("MovementCamera"))
 local MovementFeedback = require(Client:WaitForChild("MovementFeedback"))
 local MovementDebugHud = require(Client:WaitForChild("MovementDebugHud"))
+local CharacterAnimator = require(Client:WaitForChild("CharacterAnimator"))
 
 local Viewmodel = ReplicatedStorage:WaitForChild("Viewmodel")
 local ViewmodelConfig = require(Viewmodel:WaitForChild("ViewmodelConfig"))
@@ -62,6 +63,9 @@ local input = MovementInput.new(Config)
 local camera = MovementCamera.new(Config)
 local hud = MovementDebugHud.new(Config)
 local viewmodel = ViewmodelController.new(ViewmodelConfig)
+local characterAnimator = CharacterAnimator.new() -- third-person bodies (everyone's)
+local stateRemote = ReplicatedStorage:WaitForChild("MovementRemotes", 10)
+stateRemote = stateRemote and stateRemote:WaitForChild("State", 10)
 local weapons = WeaponController.new(WeaponConfig, {
 	viewmodel = viewmodel,
 	camera = camera,
@@ -120,6 +124,25 @@ local function teardown()
 	s.feedback:Destroy()
 	s.controller:Destroy()
 	s.body:Destroy()
+	characterAnimator:SetLocal(nil, nil)
+end
+
+-- R15: CharacterAnimator animates the body procedurally, so the default Animate script
+-- goes (it would fight it, and its tracks replicate to everyone). R6 keeps it.
+local function disableDefaultAnimations(character: Model, humanoid: Humanoid)
+	if not character:FindFirstChild("UpperTorso") then
+		return
+	end
+	local animate = character:FindFirstChild("Animate")
+	if animate and animate:IsA("LocalScript") then
+		animate.Enabled = false
+	end
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if animator then
+		for _, track in animator:GetPlayingAnimationTracks() do
+			track:Stop(0)
+		end
+	end
 end
 
 local function setup(character: Model)
@@ -146,6 +169,7 @@ local function setup(character: Model)
 		return
 	end
 
+	disableDefaultAnimations(character, humanoid)
 	local body = CharacterBody.new(character, Config)
 	local controller = MovementController.new(body, Config)
 	local feedback = MovementFeedback.new(controller, body, Config)
@@ -170,6 +194,30 @@ local function setup(character: Model)
 	end
 	mechs:AttachPilot(character, humanoid)
 
+	-- Third-person animation: your own body straight from the controller; everyone
+	-- else's through the server (only sent when something changes).
+	local localInfo = { stateName = controller.stateName, wallSide = 0, jetting = false, aimPitch = 0 }
+	characterAnimator:SetLocal(character, localInfo)
+	local sent = { stateName = "", wallSide = 0, jetting = false, aimPitch = 0, at = 0 }
+	local function shareState()
+		local look = Workspace.CurrentCamera and Workspace.CurrentCamera.CFrame.LookVector or Vector3.zAxis
+		localInfo.stateName = controller.stateName
+		localInfo.wallSide = controller.wallSide or 0
+		localInfo.jetting = controller.jetting == true
+		localInfo.aimPitch = math.deg(math.asin(math.clamp(look.Y, -1, 1)))
+		if not stateRemote then
+			return
+		end
+		local now = os.clock()
+		local changed = localInfo.stateName ~= sent.stateName or localInfo.wallSide ~= sent.wallSide or localInfo.jetting ~= sent.jetting
+		local looked = math.abs(localInfo.aimPitch - sent.aimPitch) > 4 and now - sent.at > 0.12
+		if changed or looked then
+			sent.stateName, sent.wallSide, sent.jetting, sent.aimPitch, sent.at =
+				localInfo.stateName, localInfo.wallSide, localInfo.jetting, localInfo.aimPitch, now
+			stateRemote:FireServer(localInfo.stateName, localInfo.wallSide, localInfo.jetting, localInfo.aimPitch)
+		end
+	end
+
 	-- PreSimulation runs right before the physics step: zero input latency, and the
 	-- velocity we write is what the solver integrates this frame.
 	table.insert(
@@ -180,6 +228,7 @@ local function setup(character: Model)
 			end
 			controller:Step(input:Poll(), dt)
 			feedback:Update(dt)
+			shareState()
 		end)
 	)
 	table.insert(

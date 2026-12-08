@@ -15,9 +15,15 @@
 
 	Bolts leave the muzzle toward whatever is under the crosshair (a camera ray finds
 	the aim point), and go through the same server checks / hit reports as every gun.
+
+	Feel (MechFX, scaled by the mech's Weapon stars): muzzle flash and light, glowing
+	casings spat out of the minigun, thicker / hotter tracers (trails at 3+ stars),
+	spark-spraying impacts, and a heavier camera kick.
 ]]
 
 local Workspace = game:GetService("Workspace")
+
+local MechFX = require(script.Parent:WaitForChild("MechFX"))
 
 local TAU = math.pi * 2
 local MAX_SHOTS_PER_FRAME = 3
@@ -154,7 +160,7 @@ function MountedGun:_shoot(origin: Vector3, direction: Vector3)
 		speed = def.BulletSpeed,
 		range = def.Range,
 		visualStart = origin,
-		style = def.Bullet,
+		style = MechFX.BulletStyle(def.Bullet, MechFX.Stars(self.mech, "Weapon")),
 		ignore = { self.mech, self.character },
 		onHit = function(result: RaycastResult)
 			weapons:ReportHit(shotId, result)
@@ -170,19 +176,26 @@ function MountedGun:_fire()
 	end
 	local origin = muzzle.Position
 	local base = self:_aim(origin)
+	local stars = MechFX.Stars(self.mech, "Weapon")
+	local power = MechFX.Power(stars)
 
 	if def.Pellets then
 		for _ = 1, def.Pellets do
 			self:_shoot(origin, spreadDirection(base, def.PelletSpread))
 		end
-		local kick = def.Recoil or 2
-		self.camera:Kick(Vector3.new(kick, (math.random() * 2 - 1) * kick * 0.4, 0))
-		self.camera:FovPunch(1.5)
+		local kick = (def.Recoil or 2) * (1 + 0.6 * power)
+		self.camera:Kick(Vector3.new(kick, (math.random() * 2 - 1) * kick * 0.4, (math.random() * 2 - 1) * kick * 0.3))
+		self.camera:FovPunch(1.5 + power)
+		MechFX.MuzzleFlash(base, def.Bullet.Color, stars, 1.6)
 	else
 		self:_shoot(origin, spreadDirection(base, self:_currentSpread()))
 		self.bloom = math.min(self.bloom + def.Spread.PerShot, def.Spread.Max)
-		local shake = self.mechConfig.MechCamera.FireShake
-		self.camera:Kick(Vector3.new(shake, (math.random() * 2 - 1) * shake * 0.6, 0))
+		local shake = self.mechConfig.MechCamera.FireShake * (0.8 + 0.4 * power)
+		self.camera:Kick(Vector3.new(shake, (math.random() * 2 - 1) * shake * 0.6, (math.random() * 2 - 1) * shake * 0.4))
+		MechFX.MuzzleFlash(base, def.Bullet.Color, stars, 0.9)
+		if def.Heat then
+			MechFX.Casing(muzzle.CFrame * CFrame.new(0, 0.6, 3), def.Bullet.Color, stars)
+		end
 	end
 
 	self.sinceShot = 0

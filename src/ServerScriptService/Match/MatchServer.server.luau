@@ -71,6 +71,20 @@ local Creeps = require(script.Parent:WaitForChild("Creeps"))
 local Bots = require(script.Parent:WaitForChild("Bots"))
 
 local P = MatchConfig.Phases
+
+-- Testing switches (MatchConfig.Testing) only ever apply in Studio.
+local T = MatchConfig.Testing or {}
+local TESTING = T.Enabled == true and RunService:IsStudio()
+MatchFolder:SetAttribute("Testing", TESTING)
+MatchFolder:SetAttribute("TestShopAnywhere", TESTING and T.ShopAnywhere == true)
+MatchFolder:SetAttribute("TestShopAnyPhase", TESTING and T.ShopAnyPhase == true)
+local INFINITE_SCRAP = TESTING and T.InfiniteScrap == true
+local PREP_TIME = if TESTING and T.PrepTime then T.PrepTime else P.PrepTime
+local BATTLE_TIME = if TESTING and T.BattleTime then T.BattleTime else P.BattleTime
+if TESTING then
+	print("[Match] Testing switches on (MatchConfig.Testing): infinite scrap =", INFINITE_SCRAP,
+		"| shop anywhere =", T.ShopAnywhere, "| any phase =", T.ShopAnyPhase, "| grunts =", T.Grunts ~= false)
+end
 local E = MatchConfig.Economy
 
 if not HOSTED then
@@ -157,7 +171,8 @@ end
 local function sync(p)
 	local player = p.player
 	-- Unspent scrap (carried + banked): hoarders glow / show through walls (MatchHud).
-	local unspent = math.floor(p.carried + p.banked + 0.5)
+	-- (Testing scrap doesn't count: you'd glow and show through walls all match.)
+	local unspent = math.floor(p.carried + (if INFINITE_SCRAP and p.player then 0 else p.banked) + 0.5)
 	if p.bot and p.bot.character then
 		p.bot.character:SetAttribute("Unspent", unspent)
 	end
@@ -195,7 +210,7 @@ local function newParticipant(slot: number, player: Player?)
 		bot = nil,
 		name = if player then player.DisplayName else MatchConfig.Bots.Names[slot] or ("Bot " .. slot),
 		carried = 0,
-		banked = 0,
+		banked = if INFINITE_SCRAP and player then T.Scrap or 99999 else 0,
 		loadout = MechKit.Default(),
 		eliminated = false,
 	}
@@ -248,6 +263,7 @@ api.InBase = inBase
 api.PilotRoot = pilotRoot
 api.PilotModel = pilotModel
 api.Piloting = piloting
+api.Position = position
 function api.Purchase(p, action, category, optionId)
 	return api._purchase(p, action, category, optionId)
 end
@@ -383,17 +399,21 @@ end
 -- Shop
 --------------------------------------------------------------------------------
 function api._purchase(p, action, category, optionId)
-	if phase ~= "Prep" then
+	local anyPhase = TESTING and T.ShopAnyPhase and (phase == "Prep" or phase == "Battle")
+	if phase ~= "Prep" and not anyPhase then
 		return false, "The shop is closed"
 	end
 	if not mechOf(p) then
 		return false, "You don't have a mech - find one (or steal one)"
 	end
 	local where = position(p)
-	if not where or not inBase(p, where) then
+	if not (TESTING and T.ShopAnywhere) and (not where or not inBase(p, where)) then
 		return false, "Return to your base to upgrade"
 	end
 	local ok, message, loadout = Shop.Purchase(p, action, category, optionId)
+	if ok and INFINITE_SCRAP and p.player then
+		p.banked = T.Scrap or 99999 -- topped right back up
+	end
 	if ok then
 		sync(p)
 		local mech = mechOf(p)
@@ -428,7 +448,7 @@ local function hookTerminal(base)
 		local p = participantOf(player)
 		if not p or p.slot ~= base.index then
 			MatchRemotes.ShopResult:FireClient(player, false, "That's not your base")
-		elseif phase ~= "Prep" then
+		elseif phase ~= "Prep" and not (TESTING and T.ShopAnyPhase and phase == "Battle") then
 			MatchRemotes.ShopResult:FireClient(player, false, "Upgrades are only during prep")
 		else
 			MatchRemotes.ShopOpen:FireClient(player)
@@ -500,9 +520,11 @@ local function startMatch()
 		halfSize = layout.cityHalfSize,
 	})
 	Turrets.Start(layout, api)
-	Creeps.Start(layout.doors, api)
+	if not (TESTING and T.Grunts == false) then
+		Creeps.Start(layout.doors, api)
+	end
 	MatchFolder:SetAttribute("Winner", "")
-	setPhase("Prep", P.PrepTime)
+	setPhase("Prep", PREP_TIME)
 	for _, p in participants do
 		spawnPilot(p)
 	end
@@ -516,7 +538,7 @@ local function startMatch()
 end
 
 local function startBattle()
-	setPhase("Battle", P.BattleTime)
+	setPhase("Battle", BATTLE_TIME)
 	-- Base forcefields drop: bases are fair game now.
 	for _, base in layout.bases do
 		if base.shield and base.shield.Parent then
@@ -826,7 +848,7 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 	-- Battle ping: every Ping.Interval seconds, clients flash nearby pilots and grunts.
 	if phase == "Battle" then
-		local elapsed = P.BattleTime - (phaseEndsAt - now())
+		local elapsed = BATTLE_TIME - (phaseEndsAt - now())
 		local count = math.floor(elapsed / MatchConfig.Ping.Interval)
 		if count > pingCount then
 			pingCount = count

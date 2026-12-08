@@ -7,6 +7,8 @@
 	  * Disables Shift-lock (Shift is sprint) and applies first-person camera mode.
 	  * Applies the frictionless physical properties authoritatively.
 	  * Starts the speed sanity check and logs flags (hook your own moderation here).
+	  * Mirrors each player's movement state onto their character (MoveState, WallSide,
+	    Jets, AimPitch) so every client's CharacterAnimator can animate them.
 ]]
 
 local Players = game:GetService("Players")
@@ -52,6 +54,46 @@ Players.PlayerRemoving:Connect(function(player)
 		connection:Disconnect()
 	end
 	frictionConnections[player] = nil
+end)
+
+-- Movement state for third-person animation (client -> server -> character attributes).
+local remotes = Instance.new("Folder")
+remotes.Name = "MovementRemotes"
+local StateRemote = Instance.new("RemoteEvent")
+StateRemote.Name = "State"
+StateRemote.Parent = remotes
+remotes.Parent = ReplicatedStorage
+
+local MOVE_STATES = {
+	Grounded = true,
+	Sprinting = true,
+	Crouching = true,
+	Sliding = true,
+	Airborne = true,
+	Dashing = true,
+	WallRunning = true,
+	Stomping = true,
+}
+local lastState: { [Player]: number } = {}
+StateRemote.OnServerEvent:Connect(function(player: Player, stateName, wallSide, jets, aimPitch)
+	local now = os.clock()
+	if now - (lastState[player] or 0) < 1 / 40 then
+		return -- rate limit
+	end
+	lastState[player] = now
+	local character = player.Character
+	if not character or typeof(stateName) ~= "string" or not MOVE_STATES[stateName] then
+		return
+	end
+	character:SetAttribute("MoveState", stateName)
+	character:SetAttribute("WallSide", if wallSide == 1 or wallSide == -1 then wallSide else 0)
+	character:SetAttribute("Jets", jets == true)
+	if typeof(aimPitch) == "number" and aimPitch == aimPitch then
+		character:SetAttribute("AimPitch", math.floor(math.clamp(aimPitch, -85, 85) + 0.5))
+	end
+end)
+Players.PlayerRemoving:Connect(function(player)
+	lastState[player] = nil
 end)
 
 SpeedSanity.Start()

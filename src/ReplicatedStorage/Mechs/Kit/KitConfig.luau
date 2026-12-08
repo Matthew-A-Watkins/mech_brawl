@@ -244,12 +244,16 @@ KitConfig.Impact = {
 --------------------------------------------------------------------------------
 KitConfig.Rockets = {
 	Cooldown = 10,
-	Count = 8,
-	FireInterval = 0.07,
+	-- Rockets per volley: Count at 1 star, +CountPerStar per star above (6 / 9 / 12 /
+	-- 15 / 18). You can lock as many targets as you have rockets; rockets are shared
+	-- out between the locks (with fewer locks, each target gets several).
+	Count = 6,
+	CountPerStar = 3,
+	Volley = 0.55, -- The whole volley leaves over about this long, however many rockets.
+	FireInterval = 0.07, -- (Slowest gap between rockets.)
 	LockRange = 320,
 	LockAngle = 24, -- Degrees from the crosshair.
-	LockTime = 0.25, -- Holding R on a target this long locks it...
-	MaxTargets = 4, -- ...up to this many; rockets are shared between locks.
+	LockTime = 0.25, -- Holding R on a target this long locks it.
 	MaxHoldTime = 3, -- Fires automatically after this long.
 	Speed = 170,
 	TurnRate = 150, -- Degrees per second: a dash can shake them.
@@ -257,7 +261,12 @@ KitConfig.Rockets = {
 	ArmTime = 0.12, -- Can't hit anything for this long after launch.
 	MechDamage = 90,
 	PilotDamage = 45,
-	SplashRadius = 8, -- Full damage on a direct hit, half in the splash.
+	-- Full damage on a direct hit; SplashFraction of it to everything else in the blast.
+	-- Stars make the blasts bigger and meaner (on top of the Special damage bonus).
+	SplashRadius = 8,
+	SplashRadiusPerStar = 1.5,
+	SplashFraction = 0.5,
+	SplashFractionPerStar = 0.08, -- 0.5 at 1 star -> 0.82 at 5.
 	Color = Color3.fromRGB(255, 170, 60),
 }
 
@@ -285,11 +294,11 @@ KitConfig.LaserPulse = {
 	ChargeTime = 1,
 	ChargeSpeedMultiplier = 0.4, -- Slowed while charging.
 	Range = 450,
-	Radius = 3.5,
+	Radius = 5, -- Width of the blast (a spherecast); the beam you see is drawn bigger still.
 	MechDamage = 650,
 	PilotDamage = 200,
 	MaxPierce = 5, -- Pierces this many targets; walls, barriers and domes stop it.
-	BeamTime = 0.45,
+	BeamTime = 0.9, -- How long the beam visibly holds (damage is instant).
 	Color = Color3.fromRGB(255, 80, 200),
 }
 

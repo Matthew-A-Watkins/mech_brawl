@@ -117,6 +117,9 @@ function MechBuilder.Build(config, ownerUserId: number, cframe: CFrame): Model
 	local mounts = MechKit.Mounts(loadout)
 	local model = Instance.new("Model")
 	model.Name = "Mech"
+	-- Stream the whole mech in at once (with StreamingEnabled, parts could otherwise
+	-- arrive piecemeal and clients would see a mech without its joints).
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 
 	-- Built facing -Z with feet at y = 0, then pivoted into place at the end.
 	local function at(x, y, z)

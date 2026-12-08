@@ -52,7 +52,7 @@ function Emp.Activate(player: Player, mech: Model, _payload): boolean
 		end
 	end
 
-	ctx.Remotes.Effect:FireAllClients("Emp", { position = center, radius = radius })
+	ctx.Remotes.Effect:FireAllClients("Emp", { position = center, radius = radius, stars = mech:GetAttribute("KitSpecialStars") or 1 })
 	return true
 end
 

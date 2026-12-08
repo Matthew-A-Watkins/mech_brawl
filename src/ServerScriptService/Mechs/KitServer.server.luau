@@ -381,7 +381,7 @@ DamageService.OnDeflect = function(defender: Model, attacker: Player?, damage: n
 	local now = os.clock()
 	if not lastDeflectEffect[defender] or now - lastDeflectEffect[defender] > 0.06 then
 		lastDeflectEffect[defender] = now
-		MechRemotes.Effect:FireAllClients("Deflect", { from = from, to = to })
+		MechRemotes.Effect:FireAllClients("Deflect", { from = from, to = to, stars = defender:GetAttribute("KitWeaponStars") or 1 })
 	end
 end
 
@@ -412,7 +412,7 @@ MechRemotes.Effect.OnServerEvent:Connect(function(player: Player, kind, from, to
 	lastBlink[player] = now
 	for _, other in Players:GetPlayers() do
 		if other ~= player then
-			MechRemotes.Effect:FireClient(other, "Blink", { from = from, to = to })
+			MechRemotes.Effect:FireClient(other, "Blink", { from = from, to = to, stars = mech:GetAttribute("KitMovementStars") or 1 })
 		end
 	end
 end)

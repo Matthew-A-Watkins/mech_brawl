@@ -143,6 +143,9 @@ MechRemotes.Stomp.OnServerEvent:Connect(function(player: Player, position)
 		end
 	end
 
+	-- Everyone sees the slam (shockwave, dust, debris, shake), bigger with Movement stars.
+	MechRemotes.Effect:FireAllClients("Stomp", { position = position, radius = S.Radius, stars = mech:GetAttribute("KitMovementStars") or 1 })
+
 	-- The slam caves in nearby building walls.
 	DamageService.DamageWallsInRadius(position, S.Radius * 0.6, S.CenterDamage * (M.WallDamageMultiplier or 2))
 

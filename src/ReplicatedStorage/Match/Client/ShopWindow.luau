@@ -18,6 +18,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local MatchFolder = ReplicatedStorage:WaitForChild("Match")
+local MatchConfig = require(MatchFolder:WaitForChild("MatchConfig"))
 local Kit = ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Kit")
 local MechKit = require(Kit:WaitForChild("MechKit"))
 local KitConfig = require(Kit:WaitForChild("KitConfig"))
@@ -247,13 +248,25 @@ function ShopWindow.new(deps)
 			end
 		end),
 		RunService.Heartbeat:Connect(function()
-			if self.open and MatchFolder:GetAttribute("Phase") ~= "Prep" then
+			local phase = MatchFolder:GetAttribute("Phase")
+			local allowed = phase == "Prep" or (phase == "Battle" and MatchFolder:GetAttribute("TestShopAnyPhase") == true)
+			if self.open and not allowed then
 				self:SetOpen(false)
 			end
 		end),
-		UserInputService.InputBegan:Connect(function(input)
+		UserInputService.InputBegan:Connect(function(input, processed)
 			if self.open and (input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.Escape) then
 				self:SetOpen(false)
+			end
+			-- Testing (Studio): open the upgrade bay anywhere with the shop key.
+			local key = MatchConfig.Testing and MatchConfig.Testing.ShopKey
+			if not processed and key and input.KeyCode == key and MatchFolder:GetAttribute("TestShopAnywhere") == true then
+				local phase = MatchFolder:GetAttribute("Phase")
+				if self.open then
+					self:SetOpen(false)
+				elseif phase == "Prep" or (phase == "Battle" and MatchFolder:GetAttribute("TestShopAnyPhase") == true) then
+					self:SetOpen(true)
+				end
 			end
 		end),
 	}

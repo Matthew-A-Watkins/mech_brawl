@@ -35,6 +35,7 @@ Why this approach and not ControllerManager:
 | … › Client › **MovementInput** | ModuleScript | `Client/MovementInput.luau` |
 | … › Client › **MovementCamera** | ModuleScript | `Client/MovementCamera.luau` |
 | … › Client › **MovementFeedback** | ModuleScript | `Client/MovementFeedback.luau` |
+| … › Client › **CharacterAnimator** | ModuleScript | `Client/CharacterAnimator.luau` |
 | … › Client › **MovementDebugHud** | ModuleScript | `Client/MovementDebugHud.luau` |
 | ReplicatedStorage › **Viewmodel** | Folder | `src/ReplicatedStorage/Viewmodel/` |
 | … › Viewmodel › **ViewmodelConfig** | ModuleScript | `ViewmodelConfig.luau` |
@@ -91,7 +92,7 @@ Why this approach and not ControllerManager:
 | ServerScriptService › Mechs › **MechService** | ModuleScript | `MechService.luau` |
 | ServerScriptService › **TestArena** | **Script** | `src/ServerScriptService/TestArena.server.luau` |
 | ReplicatedStorage › **Match** | Folder | `src/ReplicatedStorage/Match/` (`MatchConfig`, and `Client/` with `MatchHud`, `ShopWindow`) |
-| ServerScriptService › **Match** | Folder | `src/ServerScriptService/Match/`: **Script** `MatchServer`, ModuleScripts `MapBuilder`, `MatchRemotes`, `Economy`, `Shop`, `Projectiles`, `Turrets`, `Creeps`, `Bots`, `NpcAnimation` |
+| ServerScriptService › **Match** | Folder | `src/ServerScriptService/Match/`: **Script** `MatchServer`, ModuleScripts `MapBuilder`, `MatchRemotes`, `Economy`, `Shop`, `Projectiles`, `Turrets`, `Creeps`, `Bots` |
 
 Names matter: the scripts find each other by name. Everything not marked LocalScript or Script is a ModuleScript.
 
@@ -215,14 +216,16 @@ You spawn holding a knife, rendered locally in first person and parented to the 
 | Layer | What it does | Config |
 |---|---|---|
 | Hold pose | CS-style: forearm from the bottom-right, blade angled up-left with its flat side facing you | `Items/Knife`: `HAND_POSITION`, `FOREARM_DIRECTION`, `BLADE_DIRECTION` |
-| State poses | Sprint lowers and turns the knife in; slide tucks and rolls it; crouch dips it; dash pulls it back | `Poses` |
-| Walk bob | A "smile" curve tied to distance walked, bigger when sprinting | `Bob` |
+| State poses | Sprint swings the gun into a low carry; slide braces it up and rolls it over; wall runs lean it off the wall; dash throws it forward; slam hauls it over the shoulder. Each pose is a spring that overshoots and settles | `Poses`, `PoseSpring` |
+| Air and jets | Floats up in the air; braced and rumbling while the jets burn | `AirPose`, `JetPose` |
+| Run cycle | A "smile" curve walking; sprinting and wall running add a figure-8 of pitch and yaw so the gun pumps with every stride | `Bob` |
+| Inertia | The hands lag behind acceleration (starting, stopping, turning, starting to fall) and wobble back | `Inertia` |
 | Idle breathing | Slow vertical drift, fades out while moving | `Idle` |
 | Look sway | Hands lag behind the mouse and roll slightly | `Sway` |
 | Air lag | Hands drop while rising and lift while falling | `Air` |
 | Strafe lean | Lean and shift with sideways movement; pull back when running forward | `Strafe` |
 | Kicks | Spring impulses on jump, landing (scaled by impact), dash and slide start | `Kicks` |
-| Draw | The knife swings up from below on spawn | `Equip` |
+| Draw | Swings up from below and overshoots home | `Equip` |
 | FOV compensation | Keeps the hands the same size on screen while FOV widens with speed | `CompensateFov` |
 
 **Moving the knife on screen:** edit the pose block at the top of `Items/Knife.luau`. Camera space is X right, Y up, −Z forward.
@@ -259,7 +262,7 @@ Left click does a CS-style light slash, alternating right-to-left and left-to-ri
 |---|---|---|---|
 | Fire mode | Semi-auto, about 7 shots/s | Full-auto (hold), 600 rpm | Single shot, then it cycles itself |
 | Magazine / reserve | 12 / ∞ | 30 / ∞ | 1 / ∞ |
-| Reload | 1.4s, one-handed | 2.2s, left hand swaps the magazine | 1.5s, automatic 0.25s after each shot |
+| Reload | 1.05s, flick and slap | 1.65s, left hand swaps the magazine | 1.15s bolt cycle, automatic 0.12s after each shot |
 | Body / head / limb | 24 / 48 / 18 | 20 / 40 / 15 | 110 / 275 / 77 |
 | Falloff | Short: full to 20 studs, down to 50% at 70+ | Medium: full to 60, down to 65% at 160+ | None |
 | Bullet | 700 st/s, amber | 950 st/s, cyan | 2500 st/s, thick violet bolt with a lingering trail |
@@ -297,8 +300,25 @@ You can't aim while drawing or reloading. Tune it in `WeaponConfig.Weapons.Rifle
 **Animations** are all procedural (no assets needed):
 - **Draw:** each gun swings up from below with its own motion.
 - **Fire:** the slide (pistol) or bolt (AR) blows back, the muzzle flashes and lights up, and the gun and your view kick. On empty, the slide or bolt holds open.
-- **Pistol reload:** the gun rolls over, the energy cell drops out and a new one slides in.
-- **AR reload:** the AR is held with two hands, and the left hand grips the handguard. It reaches down to the magazine, pulls it out of view, brings a new one up and seats it with a clack, then returns to the handguard. The bolt racks if you were empty.
+- **Pistol reload (1.05s):** the gun flicks up and rolls, the energy cell spits out tumbling, a left hand comes up from below with a fresh one and slaps it in, and the slide slams home if it was empty.
+- **AR reload (1.65s):** the left hand yanks the magazine and flings it spinning, dips off-screen for a fresh one, slaps it home, and on an empty reload reaches over and rips the charging handle.
+- **Sniper bolt cycle (1.15s, after every shot):** the right hand lets go of the grip, flips the bolt up, rips it back (the spent round spins out of the port), drives it forward, slams it down and drops back onto the grip.
+- Every reload snaps in with anticipation and overshoot, and settles with a bounce. Timelines are `RELOAD_STYLES` in `WeaponController`; per-gun motion (tilt, how far mags fly, spin) is each item's `Reload` table.
+
+**Gun models** are built from parts in `Items/Pistol`, `Items/Rifle` and `Items/Sniper`: rails with teeth, serrations, ejection ports, pins, grip panels, slotted handguards, ported muzzle brakes, a hooded holo sight, a scope with turrets, a folded bipod, and glowing accents. The same models are held in third person.
+
+### Third-person animation (what other players see)
+
+`Movement/Client/CharacterAnimator` animates every R15 player character procedurally on every client and replaces Roblox's default `Animate` script (R6 characters keep the defaults):
+- **Moving:** a run cycle with knee lift, toe-off, a bounce on every step and hips twisting against the shoulders; sprinting lengthens the stride; free arms pump. Crouch walking folds the legs.
+- **Slide:** lead leg out, trailing leg tucked, leaning way back, free arm out for balance.
+- **Wall run:** leaning off the wall.
+- **Air:** knees tuck going up, legs reach down coming down. **Jets:** legs trail behind and swing, body pitched into the flight.
+- **Dash:** a lunge. **Slam:** a cannonball. **Seated:** sitting.
+- **Looking up and down** bends the waist and neck.
+- **Held gun:** the equipped weapon sits in front of the chest pointing where the player aims, and both arms are solved onto it (two-bone IK). Sprinting swings it into a low carry, reloading cants it with the left hand at the magazine, and shots kick it and flash the muzzle. The knife rides in the right hand. Your own is hidden in first person.
+
+Every pose is a spring that overshoots slightly; the run cycle is layered on top so strides stay crisp. Your own body uses your controller's state directly; other players' state comes from `MoveState`, `WallSide`, `Jets` and `AimPitch` on their character (mirrored by `MovementServer`), plus `Weapon` and `ReloadEnd` (set by `WeaponServer`). Tuning: the `A`, `HOLDS` and `GUN_POSES` tables at the top of the module.
 
 **How shots and slashes are checked:** your client shows the action instantly and reports what it hit. The server re-checks everything before applying damage:
 - **Shots:** fire rate, ammo, draw time and reload time.
@@ -399,7 +419,19 @@ You can get in and out of your mech any time (E). There's no repair except Repai
 
   A cracked deposit regrows somewhere random after 75s. Tiers, odds by distance (`Bands`) and counts are in `MatchConfig.Deposits`.
 - **Hoarding:** your unspent scrap (carried + banked) makes you a target. Over 800 you glow for everyone else; at 1000 or more you're visible through walls. Your HUD warns you when it's you (`Economy.GlowAbove` / `RevealAt`).
-- **Grunts** walk out of the city's building doors and patrol the street outside. They shoot slow laser bursts you can strafe and hide from, and drop 20 scrap when killed. A replacement comes out of a random building 25s later.
+- **Grunts** shoot slow bolts you can strafe and hide from, and drop scrap when killed. Three kinds:
+
+  | Grunt | HP | Weapon | Scrap |
+  |---|---|---|---|
+  | Grunt | 70 | Rifle: 3-shot bursts | 20 |
+  | Heavy Grunt | 140 | Assault rifle: 10-shot fast bursts | 35 |
+  | Rocket Grunt (battle only) | 90 | Slow rockets: splash, 70 to mechs (5x a rifle bolt) and a 1.5s stun | 30 |
+
+  Grunts are animated on every client by `CharacterAnimator` (the same procedural run, poses and two-handed hold as players): rifles across the chest, the launcher on the shoulder, raised and aimed only while they have a target, kicking and flashing on every shot. Heavies wear armour and a pauldron; Rocket Grunts carry a backpack of spare rockets.
+
+  Each spawn has a 33% chance to be a Heavy, and there's at least one in every 6. Rocket Grunts join the mix (20%) once the battle starts.
+- **How many:** every participant has a share of 2 grunts (8 in a 4-player match). Your share scales with the scrap you're **carrying**: x(1 + carried / 111), so 0 scrap = x1 and 1000 = x10, and it refills that many times faster (x1 = one grunt every 12.5s while your share is short). The battle multiplies it all by 5 again. Hard cap: 60 grunts at once.
+- **Where from:** while you're out in the field your share comes for you: they appear 110-260 studs away at a spot no player can see (inside a building, behind a corner; raycast from every player's eyes, looking through glass) and run over along a path. Shares of players in their base, or out of the match, spawn at hidden building doors and patrol.
 - Walking over shards (or driving over them in your mech) **carries** them. Carried scrap **banks** the moment you're back inside your base. Only banked scrap can be spent. **Dying drops everything you carry.** There's no passive income.
 
 **Upgrades.** Use the terminal in your base (F) during prep.
@@ -417,7 +449,7 @@ You can get in and out of your mech any time (E). There's no repair except Repai
 **AI opponents** fill empty slots, and hand theirs over to a player who joins during prep.
 - **Prep:** they path to the nearest crystal or deposit (a richer one is worth a detour), harvest it, grab shards, head home once carrying about 120 (or near the end of prep) and buy random upgrades.
 - **Battle:** they climb into their mech and hunt the nearest enemy, circle-strafing and dashing. If they have no mech, they go and steal the nearest empty one, and fight on foot if there isn't one.
-- **Movement:** smooth pathing (resuming from where they are, following waypoints every frame), constraint-based mech turning, and proper walk / run / idle animations (`NpcAnimation`, also used by grunts).
+- **Movement:** smooth pathing (resuming from where they are, following waypoints every frame), constraint-based mech turning, and the same procedural third-person animation as players (`CharacterAnimator` on every client), rifle in hand.
 - **Limits:** they only buy parts they can use (hull / gatling / dash stars, Fortified, Electrified, Scorch Dash) and never use specials.
 
 **HUD.**
@@ -434,6 +466,20 @@ You can get in and out of your mech any time (E). There's no repair except Repai
 **Studio shortcuts:** F6 skips to the next phase, F7 adds 500 banked scrap (`MatchConfig.Dev`).
 
 **Tuning:** phase lengths, map sizes, crystal count / value / respawn, turret and grunt stats, and AI behaviour are all in `MatchConfig`. Star costs and effects are `KitConfig.Stars`.
+
+### Testing switches (Studio only)
+
+`MatchConfig.Testing` lets you try everything without farming. It only ever applies in Studio playtests (a live server ignores it), and the output prints which switches are on when a match server starts.
+
+| Switch | Default | What it does |
+|---|---|---|
+| `Enabled` | `true` | Master switch. Set `false` to play Studio matches normally. |
+| `InfiniteScrap` / `Scrap` | `true` / 99,999 | Your banked scrap is topped back up after every purchase. It doesn't make you glow or show through walls. AI opponents still farm normally. |
+| `ShopAnywhere` | `true` | Upgrade without going back to your base. |
+| `ShopKey` | `B` | Opens the upgrade bay wherever you are (you still need a mech). |
+| `ShopAnyPhase` | `true` | The upgrade bay stays open during the battle. |
+| `PrepTime` / `BattleTime` | `nil` | Shorter phases, e.g. `PrepTime = 30` to reach the battle fast. `nil` keeps the normal lengths. |
+| `Grunts` | `true` | `false` turns grunts off. |
 
 ## Mechs
 
@@ -513,15 +559,15 @@ On top of the base mech you pick **one option per category**. The catalog, every
 | Defense | Electrified Hull | Anything within about 2 studs of the hull takes 100/s (mechs) or 48/s (pilots) and is shoved off. Punching, slashing, ramming or stomping it shocks the attacker for 120 (mech) / 40 (pilot) |
 | Defense | Barrier Shield | Hold right click: a 900 HP frontal shield you can fire through. Slows you to 85%. Regenerates 150/s after 3s; if it breaks it's locked for 4s |
 | Weapon | Scatter Cannon | 10 pellets × 16, every 0.8s, falloff 20–70 studs |
-| Weapon | Lance Beam | Continuous beam, 100/s ramping to 300/s after 1.5s on the same target, 170-stud range, overheats in about 3.3s |
+| Weapon | Lance Beam | Continuous beam, 100/s ramping to 300/s after 1.5s on the same target, 170-stud range, overheats in about 3.3s. It looks the part: a thin violet thread that thickens, turns hot pink then inferno orange with a white-hot core, grows up to three twisting strands, and sets the target ablaze as the lock holds (everyone sees it, from the server's `BeamRamp`) |
 | Weapon | Arc Blade | Replaces the minigun. Slash every 0.42s for 240 (mechs) / 100 (pilots), each swing lunging forward without using the dash meter. Hitting a mech from behind lands on the vent. Parry (0.5s window, 1.1s cooldown) deflects bullets from the front, sending half the damage back at the shooter. +1 dash charge; dashing slashes what you pass through |
 | Movement | Blink | The dash teleports you 32 studs (stops short of walls) |
 | Movement | Scorch Dash | A 1.5x longer dash that lays a 16-stud-wide strip of fire (about 45 studs long, including a moment after the dash) lasting 2s; standing in it burns for 70/s (mechs) or 18/s (pilots), lasting 2s after you leave |
 | Movement | Ram Dash | Dashing into a mech or pilot deals up to 260 / 100 (scaled by speed), knocks them back and bounces you off. Walls do nothing |
-| Special | Swarm Rockets (10s) | Hold R to lock up to 4 targets near the crosshair, release to fire 8 homing rockets (90 mech / 45 pilot each, half in the splash). A dash can shake them |
+| Special | Swarm Rockets (10s) | Hold R to lock targets near the crosshair, release to fire homing rockets (90 mech / 45 pilot each). Special stars add rockets and blast: 6 / 9 / 12 / 15 / 18 rockets, and you can lock as many targets as you have rockets (rockets are shared out between the locks). The splash grows from 8 to 14 studs and from half to 82% of the damage, with more knockback. A dash can shake them |
 | Special | Bastion Dome (15s) | A 22-stud dome with 1500 HP for 7s. Blocks shots and rockets from outside; anyone can walk through it |
 | Special | Repair Drones (20s) | 3 drones heal 45/s each for 8s. 120 HP each, so they can be shot down |
-| Special | Sunder Laser (10s) | A 1s charge (slowed to 40%, chest glows), then a piercing beam: 650 to mechs, 200 to pilots, stopped by walls, barriers and domes |
+| Special | Sunder Laser (10s) | A 1s charge (slowed to 40%): an energy orb swells at the chest, energy streams into it and lightning crackles onto it. Then a massive piercing beam (5-stud blast radius): 650 to mechs, 200 to pilots, stopped by walls, barriers and domes. It snaps open, holds for almost a second with energy rings racing down it and the far end detonating over and over, shakes everyone nearby, then collapses |
 | Special | EMP Burst (12s) | Within 32 studs: mechs are stunned for 2s (no dash, jets, stomp, weapons or abilities; half speed; barrier, parry and electric field off), drones knocked out, enemy domes popped. Pilots on foot are slowed for 3s with screen static |
 
 **Counters:** EMP beats the dome, drones, barrier and electric field. The dome and barrier stop rockets and the laser. Electrified punishes the blade, punches and rams.
@@ -532,16 +578,31 @@ On top of the base mech you pick **one option per category**. The catalog, every
 
 ### Animation
 
-`MechAnimator` runs on every client for every mech:
-- **Walking:** a walk cycle with knee bend and body bob, and a lean into speed and strafes.
-- **Air:** legs tuck, or hang while the jets burn.
-- **Dash and stomp:** a hunch.
+`MechAnimator` runs on every client for every mech. Poses are heavy springs with a little overshoot, and the stride is layered on top so it never smears:
+- **Walking:** the hip swings forward fast and pushes back slowly while planted, the knee lifts on the swing, the toes push off, the body drops onto each footfall and sways over the planted leg, and the waist twists with the stride. Each step of your own mech thumps the camera (`FootfallShake`).
+- **Landing:** the body squashes down and springs back, harder the faster it fell.
+- **Air:** knees tuck rising, legs reach down falling. **Jets:** legs trail behind the motion and swing like a pendulum, the body pitches into the flight, and the thrust makes it shudder.
+- **Dash:** a lunge with the legs split. **Stomp:** knees up, hunched, fist cocked. **Slide:** one leg out, one tucked.
 - **Wall run:** the body leans away from the wall.
 - **Boarding:** the kneel.
 - **Moving parts:** the canopy hinge, barrel spin, the gun arm following its pilot's aim, thruster flames, and the shield glow fading as it's worn down.
 - **Kit:** blade slashes and the parry guard, the barrier raised with the left arm up, drones orbiting, the laser charge glow, the EMP stun slump, and other players' beams.
 
-Other players' mechs animate from their real velocity plus state their pilot reports to the server.
+Other players' mechs animate from their real velocity plus state their pilot reports to the server. A mech's rig is rebuilt whenever joints arrive (refits, respawns, streaming), and mechs stream in as one piece, so none are left rigid.
+
+### Effects and star levels
+
+`Mechs/Client/MechFX` makes the mech kit loud: muzzle flashes with light, glowing casings out of the minigun, thick tracers, spark-spraying impacts, fireball explosions with shockwave rings and smoke, lightning, afterimages, dust, and screen shake for anyone nearby. Everything scales with the star level of the kit category doing it:
+
+| Stars | What changes |
+|---|---|
+| 1 | Base: flashes, tracers, explosions |
+| 2 | Sparks from muzzles; dashes blow a ring out the back |
+| 3 | Tracers leave trails; explosions and slams add a second ring; a power aura (sparks and glow in the category's colour) crackles on the hull |
+| 4 | Lightning off impacts, explosions and the Sunder Laser / Lance Beam; jets burn blue-white |
+| 5 | Hottest colours, biggest everything; slams split the ground with lightning |
+
+Sizes, light and particle counts grow from 1x (1 star) to 2.4x (5 stars), and colours run hotter toward white. Weapons use Weapon stars; rockets, laser, EMP and dome use Special stars; dashes, jets, landings, slams and blinks use Movement stars; the Electrified shock uses Defense stars. The sword leaves a glowing slash trail (longer with stars), hard landings and sprint footfalls kick up dust, and melee hits burst where they land.
 
 **Tuning:** everything is in `MechConfig`: movement values, `Mech` (health, shield, vent, eject, stomp), `MechCamera`, `MechAnimation` and `MechSounds`. Punch tuning is `Mech.Punch` (its pose is `MechAnimation.PunchWindup` / `PunchStrike`). The minigun's stats, including `Heat`, are in `WeaponConfig.Weapons.MechMinigun`; the kit weapons are `MechShotgun` and `MechBeam` there, and everything else in the kit is in `Mechs/Kit/KitConfig`.
 

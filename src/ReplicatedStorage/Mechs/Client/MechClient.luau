@@ -47,6 +47,7 @@ local MechBody = require(Mechs:WaitForChild("MechBody"))
 local Client = Mechs:WaitForChild("Client")
 local MechCamera = require(Client:WaitForChild("MechCamera"))
 local MechAnimator = require(Client:WaitForChild("MechAnimator"))
+local MechFX = require(Client:WaitForChild("MechFX"))
 local MechHud = require(Client:WaitForChild("MechHud"))
 local MountedGun = require(Client:WaitForChild("MountedGun"))
 local MechBeam = require(Client:WaitForChild("MechBeam"))
@@ -144,6 +145,22 @@ function MechClient.new(deps)
 	self.animator = MechAnimator.new(MechConfig, function(mech)
 		return self:_localInfo(mech)
 	end)
+	-- Explosions, slams and beams shake whichever camera you're using.
+	MechFX.SetShakeHandler(function(rotation: Vector3)
+		if self.session then
+			self.camera:Kick(rotation)
+		else
+			self.deps.movementCamera:Recoil(rotation.X * 0.6, rotation.Y * 0.6)
+		end
+	end)
+	-- Your own mech's footfalls thump the camera (alternating roll per foot).
+	self.animator.onFootfall = function(mech: Model, strength: number, side: number)
+		local session = self.session
+		if session and session.mech == mech then
+			local shake = MechConfig.MechAnimation.FootfallShake * strength
+			self.camera:Kick(Vector3.new(-shake, 0, shake * 0.6 * side))
+		end
+	end
 
 	self.sounds = {}
 	for name, id in MechConfig.MechSounds do
@@ -276,6 +293,17 @@ function MechClient.new(deps)
 				self.camera:Kick(Vector3.new(-shake * 0.4, 0, -shake) * scale)
 				self.camera:FovPunch(-2 * scale)
 				self:_play(if profile == "Punch" then "PunchHit" else "SwingHit")
+				-- A burst of sparks and a ring where it landed, bigger with stars.
+				local mech = self.session.mech
+				local root = mech and mech.PrimaryPart
+				if root then
+					local category = if profile == "Ram" or profile == "Impact" then "Movement" else "Weapon"
+					local stars = MechFX.Stars(mech, category)
+					local color = if profile == "Punch" then Color3.fromRGB(255, 190, 90) else Color3.fromRGB(90, 255, 230)
+					local at = root.Position + root.CFrame.LookVector * 11 + Vector3.new(0, 3, 0)
+					MechFX.Impact(at, -root.CFrame.LookVector, color, stars, 2)
+					MechFX.Shockwave(at, 5 * MechFX.Power(stars), color, 0.25, 0.3, root.CFrame.LookVector)
+				end
 			end
 		end)
 	)

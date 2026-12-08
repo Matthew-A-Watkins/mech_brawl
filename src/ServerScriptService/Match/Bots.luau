@@ -31,7 +31,6 @@ local MechService = require(ServerScriptService:WaitForChild("Mechs"):WaitForChi
 local Projectiles = require(script.Parent:WaitForChild("Projectiles"))
 local Economy = require(script.Parent:WaitForChild("Economy"))
 local Shop = require(script.Parent:WaitForChild("Shop"))
-local NpcAnimation = require(script.Parent:WaitForChild("NpcAnimation"))
 
 local B = MatchConfig.Bots
 
@@ -114,7 +113,10 @@ function Bots:Spawn(cframe: CFrame)
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	humanoid.DisplayName = self.p.name .. " [AI]"
 	humanoid.WalkSpeed = 22
-	NpcAnimation.Attach(humanoid)
+	-- Animated (with a rifle in hand) by every client's CharacterAnimator.
+	model:SetAttribute("Weapon", "Rifle")
+	model:SetAttribute("Aiming", false)
+	model:SetAttribute("Shots", 0)
 	model:PivotTo(cframe)
 	model.Parent = getFolder()
 	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
@@ -276,6 +278,15 @@ function Bots:_visible(from: Vector3, target): boolean
 end
 
 function Bots:_shootAt(from: Vector3, at: Vector3, damage: number, mechDamage: number, ignore: { Instance }, speed: number)
+	local character = self.character
+	if character and character.Parent then
+		-- On foot: raise the rifle, aim it, kick it (CharacterAnimator).
+		local to = at - from
+		character:SetAttribute("Aiming", true)
+		character:SetAttribute("AimPitch", math.floor(math.deg(math.atan2(to.Y, Vector3.new(to.X, 0, to.Z).Magnitude)) + 0.5))
+		character:SetAttribute("Shots", (character:GetAttribute("Shots") or 0) + 1)
+		self.lastShotAt = os.clock()
+	end
 	local spread = CFrame.Angles(math.rad(rng:NextNumber(-B.Spread, B.Spread)), math.rad(rng:NextNumber(-B.Spread, B.Spread)), 0)
 	local direction = (CFrame.lookAt(from, at) * spread).LookVector
 	Projectiles.Fire({
@@ -342,7 +353,17 @@ function Bots:_shop(t: number)
 	self.api.Purchase(self.p, offer.action, offer.category, offer.optionId)
 end
 
+-- Lower the rifle a moment after the last shot.
+function Bots:_relax()
+	local character = self.character
+	if character and self.lastShotAt and os.clock() - self.lastShotAt > 1.2 then
+		self.lastShotAt = nil
+		character:SetAttribute("Aiming", false)
+	end
+end
+
 function Bots:_prep(t: number, root: BasePart)
+	self:_relax()
 	local p = self.p
 	local base = self.api.Layout().bases[p.slot]
 	local remaining = self.api.PhaseRemaining()
@@ -427,6 +448,7 @@ end
 -- Battle: board and fight
 --------------------------------------------------------------------------------
 function Bots:_battle(t: number, root: BasePart)
+	self:_relax()
 	local p = self.p
 	local mech = self.api.MechOf(p)
 	local ownerId = self.api.OwnerId(p)

@@ -166,7 +166,11 @@ function MechCombat.Retaliate(defender: Model, attacker: Player)
 		away = Vector3.new(away.X, 0, away.Z)
 		away = if away.Magnitude > 0.1 then away.Unit else Vector3.xAxis
 		MechCombat.Knock(body, away * E.RetaliationKnockback + Vector3.new(0, E.RetaliationKnockback * 0.4, 0))
-		MechRemotes.Effect:FireAllClients("Shock", { from = defenderRoot.Position + Vector3.new(0, 4, 0), to = bodyRoot.Position })
+		MechRemotes.Effect:FireAllClients("Shock", {
+			from = defenderRoot.Position + Vector3.new(0, 4, 0),
+			to = bodyRoot.Position,
+			stars = defender:GetAttribute("KitDefenseStars") or 1,
+		})
 	end
 end
 

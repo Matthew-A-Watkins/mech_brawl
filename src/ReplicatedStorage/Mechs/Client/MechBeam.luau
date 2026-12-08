@@ -9,11 +9,28 @@
 	server validates it and ramps the damage while it stays on the same target. Heat
 	builds while it's on (Heat.PerSecond); at 100% it overheats and locks until cool.
 
-	The beam you see is drawn here every frame; other players see it from the mech's
-	BeamOn / BeamEnd attributes (MechAnimator).
+	The beam you see is drawn here every frame (LanceBeamFX: it grows from a thin violet
+	thread into a roaring orange inferno the longer it stays on one target - the same
+	lock time that ramps its damage); other players see it from the mech's BeamOn /
+	BeamEnd / BeamRamp attributes (MechAnimator).
 ]]
 
 local Workspace = game:GetService("Workspace")
+
+local MechFX = require(script.Parent:WaitForChild("MechFX"))
+local LanceBeamFX = require(script.Parent:WaitForChild("LanceBeamFX"))
+
+-- The model a beam is touching (a mech or a character), for the lock-on ramp.
+local function targetOf(part: Instance?): Instance?
+	local node = part
+	while node and node ~= Workspace do
+		if node:IsA("Model") and (node:GetAttribute("IsMech") or node:FindFirstChildOfClass("Humanoid")) then
+			return node
+		end
+		node = node.Parent
+	end
+	return nil
+end
 
 local MechBeam = {}
 MechBeam.__index = MechBeam
@@ -85,22 +102,11 @@ function MechBeam:GetReady(): number
 	return if self.overheated then 0 else 1
 end
 
-function MechBeam:_visual(): BasePart
-	local part = self.beamPart
-	if not part then
-		part = Instance.new("Part")
-		part.Name = "LanceBeam"
-		part.Anchored = true
-		part.CanCollide = false
-		part.CanQuery = false
-		part.CanTouch = false
-		part.CastShadow = false
-		part.Material = Enum.Material.Neon
-		part.Color = self.def.Color
-		part.Shape = Enum.PartType.Cylinder
-		self.beamPart = part
+function MechBeam:_visual()
+	if not self.fx then
+		self.fx = LanceBeamFX.new()
 	end
-	return part
+	return self.fx
 end
 
 function MechBeam:_setOn(on: boolean)
@@ -112,9 +118,10 @@ function MechBeam:_setOn(on: boolean)
 		self.tick = 0
 		self.weapons:PlaySound(self.id, "Fire")
 	else
-		if self.beamPart then
-			self.beamPart.Parent = nil
+		if self.fx then
+			self.fx:Hide()
 		end
+		self.lockTarget = nil
 		self.weapons.remotes.Beam:FireServer(self.id) -- off
 	end
 end
@@ -164,13 +171,27 @@ function MechBeam:Update(dt: number, blocked: boolean?)
 	local result = Workspace:Raycast(origin, direction * def.Range, self.params)
 	local endPoint = if result then result.Position else origin + direction * def.Range
 
-	local part = self:_visual()
-	local length = (endPoint - origin).Magnitude
-	local pulse = 1 + math.sin(os.clock() * 40) * 0.12
-	part.Size = Vector3.new(length, def.Width * pulse, def.Width * pulse)
-	part.CFrame = CFrame.lookAt(origin:Lerp(endPoint, 0.5), endPoint) * CFrame.Angles(0, math.pi / 2, 0)
-	part.Parent = Workspace.CurrentCamera
-	self.camera:Kick(Vector3.new(0.04, (math.random() - 0.5) * 0.06, 0))
+	-- Lock-on ramp: time on the same target (a short gap keeps it, like the server).
+	local now = os.clock()
+	local target = if result then targetOf(result.Instance) else nil
+	if target and (target ~= self.lockTarget or now - (self.lockTouched or 0) > 0.35) then
+		self.lockTarget = target
+		self.lockSince = now
+	end
+	if target then
+		self.lockTouched = now
+	elseif self.lockTarget and now - (self.lockTouched or 0) > 0.35 then
+		self.lockTarget = nil
+	end
+	local ramp = if self.lockTarget then math.clamp((now - self.lockSince) / def.RampTime, 0, 1) else 0
+
+	local stars = MechFX.Stars(self.mech, "Weapon")
+	local power = MechFX.Power(stars)
+	self:_visual():Draw(origin, endPoint, ramp, stars, dt)
+	-- The gun bucks harder as the beam heats up.
+	local shudder = (0.04 + 0.12 * ramp) * power
+	self.camera:Kick(Vector3.new(shudder, (math.random() - 0.5) * shudder * 1.5, (math.random() - 0.5) * shudder))
+	local color = MechFX.Tint(def.Color, stars)
 
 	self.tick -= dt
 	if self.tick <= 0 then
@@ -183,9 +204,7 @@ function MechBeam:Update(dt: number, blocked: boolean?)
 			if result then result.Instance else nil,
 			if result then result.Position else nil
 		)
-		if result then
-			self.weapons.bullets:Impact(result.Position, result.Normal, def.Color, 0.5)
-		end
+		MechFX.MuzzleFlash(CFrame.lookAt(origin, endPoint), color, stars, 0.6 + 0.8 * ramp)
 	end
 end
 

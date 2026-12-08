@@ -70,11 +70,17 @@ end
 local function explode(rocket, position: Vector3, hitPart: BasePart?)
 	rockets[rocket.id] = nil
 	local R = ctx.Kit.Rockets
-	ctx.Remotes.Effect:FireAllClients("RocketHit", { id = rocket.id, position = position })
+	local volley = rocket.volley
+	ctx.Remotes.Effect:FireAllClients("RocketHit", {
+		id = rocket.id,
+		position = position,
+		radius = volley.splashRadius,
+		stars = rocket.mech:GetAttribute("KitSpecialStars") or 1, -- bigger blasts with stars
+	})
 
 	-- Blasts break building walls nearby (not through a base forcefield).
 	if not (hitPart and hitPart:GetAttribute("BaseShield")) then
-		ctx.DamageService.DamageWallsInRadius(position, R.SplashRadius, R.MechDamage * rocket.power)
+		ctx.DamageService.DamageWallsInRadius(position, volley.splashRadius, R.MechDamage * rocket.power)
 	end
 
 	local owner = rocket.owner
@@ -109,16 +115,16 @@ local function explode(rocket, position: Vector3, hitPart: BasePart?)
 			ctx.Combat.Confirm(owner, result)
 		end
 	end
-	for target, part in ctx.Combat.CollectRadius(position, R.SplashRadius, exclude) do
+	for target, part in ctx.Combat.CollectRadius(position, volley.splashRadius, exclude) do
 		if target ~= direct and ctx.Combat.Clear(position, target, part) then
 			local away = ctx.Combat.TargetPosition(target, part) - position
 			away = Vector3.new(away.X, 0, away.Z)
 			ctx.Combat.Strike(owner, target, part, {
-				mechDamage = R.MechDamage * 0.5 * rocket.power,
-				pilotDamage = R.PilotDamage * 0.5 * rocket.power,
+				mechDamage = R.MechDamage * volley.splashFraction * rocket.power,
+				pilotDamage = R.PilotDamage * volley.splashFraction * rocket.power,
 				direction = if away.Magnitude > 0.1 then away.Unit else nil,
-				knockback = 25,
-				knockbackUp = 15,
+				knockback = 25 + 4 * volley.splashRadius,
+				knockbackUp = 15 + 2 * volley.splashRadius,
 			})
 		end
 	end
@@ -179,10 +185,12 @@ function Rockets.Activate(player: Player, mech: Model, payload): boolean
 	end
 	direction = direction.Unit
 
+	-- Special stars: more rockets (and as many locks), bigger, nastier blasts.
+	local volley = ctx.MechKit.RocketVolley(mech:GetAttribute("KitSpecialStars"))
 	local targets = {}
 	if typeof(payload.targets) == "table" then
 		for _, target in payload.targets do
-			if #targets >= R.MaxTargets then
+			if #targets >= volley.count then
 				break
 			end
 			if validTarget(player, mech, target) and not table.find(targets, target) then
@@ -197,7 +205,7 @@ function Rockets.Activate(player: Player, mech: Model, payload): boolean
 	local power = ctx.MechKit.Scale(mech).SpecialPower
 	local pod = mech:FindFirstChild("RocketPod", true)
 	task.spawn(function()
-		for i = 1, R.Count do
+		for i = 1, volley.count do
 			if not mech.Parent or mech:GetAttribute("Destroyed") then
 				return
 			end
@@ -218,6 +226,7 @@ function Rockets.Activate(player: Player, mech: Model, payload): boolean
 				aimPoint = origin + direction * R.LockRange,
 				age = 0,
 				power = power,
+				volley = volley,
 			}
 			rockets[rocket.id] = rocket
 			ctx.Remotes.Effect:FireAllClients("Rocket", {
@@ -226,8 +235,9 @@ function Rockets.Activate(player: Player, mech: Model, payload): boolean
 				velocity = launch,
 				target = target,
 				aimPoint = rocket.aimPoint,
+				stars = mech:GetAttribute("KitSpecialStars") or 1,
 			})
-			task.wait(R.FireInterval)
+			task.wait(volley.interval)
 		end
 	end)
 	return true

@@ -151,7 +151,12 @@ function LaserPulse.Action(player: Player, mech: Model, action: string, payload)
 			break
 		end
 	end
-	ctx.Remotes.Effect:FireAllClients("Laser", { from = origin, to = endPoint })
+	ctx.Remotes.Effect:FireAllClients("Laser", {
+		from = origin,
+		to = endPoint,
+		radius = L.Radius,
+		stars = mech:GetAttribute("KitSpecialStars") or 1,
+	})
 end
 
 -- EMP: cancels a charge.

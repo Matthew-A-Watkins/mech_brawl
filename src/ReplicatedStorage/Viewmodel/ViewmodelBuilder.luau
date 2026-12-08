@@ -44,6 +44,92 @@ function Builder.Part(className: string, props: { [string]: any }): BasePart
 	return part
 end
 
+--------------------------------------------------------------------------------
+-- Shape helpers for building items (item space: -Z toward the muzzle, +Y up)
+--------------------------------------------------------------------------------
+local ALONG_Z = CFrame.Angles(0, math.pi / 2, 0) -- cylinders are built along X; turn them to Z
+
+function Builder.Box(parent: Instance, name: string, size: Vector3, cframe: CFrame, color: Color3, material: Enum.Material?): BasePart
+	local p = Builder.Part("Part", {
+		Name = name,
+		Size = size,
+		CFrame = cframe,
+		Color = color,
+		Material = material or Enum.Material.SmoothPlastic,
+	})
+	p.Parent = parent
+	return p
+end
+
+-- A cylinder lying along Z, centred on `cframe` (or a position).
+function Builder.Cylinder(parent: Instance, name: string, length: number, diameter: number, at: CFrame | Vector3, color: Color3, material: Enum.Material?): BasePart
+	local cframe = if typeof(at) == "Vector3" then CFrame.new(at) else at
+	local p = Builder.Part("Part", {
+		Name = name,
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(length, diameter, diameter),
+		CFrame = cframe * ALONG_Z,
+		Color = color,
+		Material = material or Enum.Material.SmoothPlastic,
+	})
+	p.Parent = parent
+	return p
+end
+
+-- A pin running across the gun (along X): screw heads / takedown pins on both sides.
+function Builder.Pin(parent: Instance, name: string, width: number, diameter: number, position: Vector3, color: Color3): BasePart
+	local p = Builder.Part("Part", {
+		Name = name,
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(width, diameter, diameter),
+		CFrame = CFrame.new(position),
+		Color = color,
+		Material = Enum.Material.Metal,
+	})
+	p.Parent = parent
+	return p
+end
+
+-- WedgePart: flat bottom, full height at +Z sloping down to nothing at -Z (rotate as needed).
+function Builder.Wedge(parent: Instance, name: string, size: Vector3, cframe: CFrame, color: Color3, material: Enum.Material?): BasePart
+	local p = Builder.Part("WedgePart", {
+		Name = name,
+		Size = size,
+		CFrame = cframe,
+		Color = color,
+		Material = material or Enum.Material.SmoothPlastic,
+	})
+	p.Parent = parent
+	return p
+end
+
+function Builder.Ball(parent: Instance, name: string, diameter: number, position: Vector3, color: Color3, material: Enum.Material?): BasePart
+	local p = Builder.Part("Part", {
+		Name = name,
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * diameter,
+		CFrame = CFrame.new(position),
+		Color = color,
+		Material = material or Enum.Material.SmoothPlastic,
+	})
+	p.Parent = parent
+	return p
+end
+
+function Builder.Group(parent: Instance, name: string): Model
+	local model = Instance.new("Model")
+	model.Name = name
+	model.Parent = parent
+	return model
+end
+
+-- A row of `count` identical boxes stepping by `step` (e.g. rail teeth, serrations).
+function Builder.Row(parent: Instance, name: string, count: number, size: Vector3, first: Vector3, step: Vector3, color: Color3, material: Enum.Material?)
+	for i = 0, count - 1 do
+		Builder.Box(parent, name, size, CFrame.new(first + step * i), color, material)
+	end
+end
+
 -- Re-expresses every part of `model` relative to `origin` (so origin becomes CFrame.identity).
 function Builder.Normalize(model: Model, origin: CFrame)
 	local inverse = origin:Inverse()

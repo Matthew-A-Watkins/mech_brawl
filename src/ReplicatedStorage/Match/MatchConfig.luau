@@ -25,6 +25,22 @@ MatchConfig.Mode = "Match" -- "Match" | "TestArena"
 
 MatchConfig.Slots = 4
 
+--------------------------------------------------------------------------------
+-- TESTING: try everything without farming. Only ever applies in Studio playtests
+-- (never on live servers), and only while Enabled is true.
+--------------------------------------------------------------------------------
+MatchConfig.Testing = {
+	Enabled = true, -- Master switch (Studio only). Set false to play Studio matches normally.
+	InfiniteScrap = true, -- Your banked scrap is kept topped up (bots still farm normally).
+	Scrap = 99999, -- ...at this much. (Doesn't count toward hoarder glow / reveal.)
+	ShopAnywhere = true, -- Upgrade without going back to your base.
+	ShopAnyPhase = true, -- Upgrade during the battle too, not just prep.
+	ShopKey = Enum.KeyCode.B, -- Opens the upgrade bay anywhere (with ShopAnywhere).
+	PrepTime = nil, -- Seconds; nil = normal (Phases.PrepTime). e.g. 30 to get to the battle fast.
+	BattleTime = nil, -- Seconds; nil = normal (Phases.BattleTime).
+	Grunts = true, -- false: no grunts at all.
+}
+
 MatchConfig.Phases = {
 	WaitTime = 6, -- Seconds before the first match starts (lets players load in).
 	PrepTime = 300,
@@ -111,7 +127,6 @@ MatchConfig.Economy = {
 	MechPickupRadius = 14,
 	ShardLifetime = 90,
 	DropScatter = 7, -- Scrap dropped on death spreads this far.
-	CreepBounty = 20, -- Scrap a grunt drops.
 	BankOnEnter = true, -- Carried scrap banks as soon as you enter your base.
 	-- Loose scrap lying around the streets and alleys (on top of the crystals).
 	ScrapPiles = 24, -- Piles on the ground at once...
@@ -177,20 +192,87 @@ MatchConfig.Turret = {
 -- GRUNT CREEPS (farmable; they shoot back)
 --------------------------------------------------------------------------------
 MatchConfig.Creeps = {
-	Count = 8,
-	Health = 70,
-	WalkSpeed = 12,
+	-- Population. Every participant has a share of grunts (PerParticipant; 4 x 2 = the
+	-- 8 the city always had). A share grows with the scrap that participant is CARRYING:
+	-- x(1 + carried / ScrapPerStep), so 0 scrap = x1 and 1000 scrap = x10, and it refills
+	-- that much faster too. Battle multiplies both again (BattleMultiplier).
+	PerParticipant = 2,
+	ScrapPerStep = 1000 / 9, -- 1000 carried = 10x.
+	MaxScrapMultiplier = 15,
+	BattleMultiplier = 5,
+	RespawnTime = 25, -- At x1, a share refills one grunt every RespawnTime / PerParticipant seconds.
+	MaxAlive = 60, -- Hard cap on grunts at once (server performance).
+	-- Where they come from: hunters for a participant out in the field appear inside
+	-- buildings (or round a corner) SpawnDistance away from them, where no player can see
+	-- the spot, then run over. Shares of participants in their base / dead just patrol.
+	SpawnDistance = NumberRange.new(110, 260),
+	MinDistanceFromAnyone = 70,
+	VisibilityRange = 350, -- Spots a player could see from closer than this are skipped.
+	HunterWalkSpeed = 16, -- Running over...
+	RepathInterval = 2.5,
+
+	-- Spawn mix: HeavyChance per grunt, and never more than HeavyEvery - 1 in a row
+	-- without one. Rocket grunts join the pool once the battle starts.
+	HeavyChance = 0.33,
+	HeavyEvery = 6,
+	RocketChance = 0.2, -- Battle only.
+
 	SightRange = 90,
-	FireRange = 75,
-	FireInterval = 0.9,
-	BurstCount = 3, -- Shots per burst, then a pause.
-	BurstPause = 1.6,
-	BoltSpeed = 140,
 	Spread = 2.5,
-	PilotDamage = 7,
-	MechDamage = 14,
-	RespawnTime = 25,
-	Color = Color3.fromRGB(255, 200, 80),
+	Types = {
+		Rifle = {
+			Health = 70,
+			WalkSpeed = 12,
+			FireRange = 75,
+			ShotInterval = 0.32, -- Between shots in a burst...
+			BurstCount = 3,
+			BurstPause = 1.6, -- ...and between bursts.
+			BoltSpeed = 140,
+			PilotDamage = 7,
+			MechDamage = 14,
+			Bounty = 20,
+			Color = Color3.fromRGB(255, 200, 80),
+			Body = Color3.fromRGB(96, 102, 70),
+		},
+		-- Double health, assault rifle: long fast bursts of weaker bolts.
+		Heavy = {
+			Health = 140,
+			WalkSpeed = 11,
+			Scale = 1.15,
+			FireRange = 80,
+			ShotInterval = 0.11,
+			BurstCount = 10,
+			BurstPause = 1.3,
+			BoltSpeed = 165,
+			Spread = 3.5,
+			PilotDamage = 5,
+			MechDamage = 9,
+			Bounty = 35,
+			Color = Color3.fromRGB(255, 80, 60),
+			Body = Color3.fromRGB(58, 62, 66),
+		},
+		-- Battle only: slow, dodgeable rockets that hit mechs hard and stun them.
+		Rocket = {
+			Health = 90,
+			WalkSpeed = 11,
+			FireRange = 120,
+			SightRange = 140,
+			ShotInterval = 4,
+			BurstCount = 1,
+			BurstPause = 4,
+			BoltSpeed = 80,
+			Spread = 1,
+			PilotDamage = 30,
+			MechDamage = 70, -- Bonus vs mechs (a rifle bolt does 14).
+			SplashRadius = 9,
+			SplashFactor = 0.5,
+			MechStun = 1.5,
+			PrefersMechs = true,
+			Bounty = 30,
+			Color = Color3.fromRGB(255, 140, 40),
+			Body = Color3.fromRGB(110, 70, 50),
+		},
+	},
 }
 
 --------------------------------------------------------------------------------

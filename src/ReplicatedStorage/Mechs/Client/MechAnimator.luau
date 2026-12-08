@@ -13,8 +13,12 @@
 	    AimPitch, WallSide) and server state (Kneel, CanopyOpen, Shield, Destroyed, and
 	    Punch - a counter bumped on every punch)
 
-	Poses: walk/run cycle, air tuck, jets (legs hang, flames on), dash (hunch, flames),
-	stomp (legs locked, hunch), wall run (lean away from the wall), kneel (boarding),
+	Poses (springs with a little overshoot; the stride is layered on top): a heavy walk /
+	run cycle (fast swing, planted push, knee lift, toe-off, body dropping onto each
+	footfall and swaying over the planted leg, hips twisting against the shoulders;
+	onFootfall(mech, strength, side) fires per step), landing squash, air tuck / reach,
+	jets (legs trail and swing like a pendulum, body pitched into the flight), dash
+	(lunge), stomp (knees up, hunched), slide, wall run (lean away from the wall), kneel (boarding),
 	canopy hinge, minigun barrel spin, gun arm aiming where its pilot looks, left-fist punch
 (wind-up, swing with a waist twist, settle), minigun barrels glowing as they heat up.
 
@@ -31,6 +35,16 @@ local Workspace = game:GetService("Workspace")
 local Kit = ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Kit")
 local MechKit = require(Kit:WaitForChild("MechKit"))
 local KitConfig = require(Kit:WaitForChild("KitConfig"))
+local MechFX = require(script.Parent:WaitForChild("MechFX"))
+local LanceBeamFX = require(script.Parent:WaitForChild("LanceBeamFX"))
+
+-- Power aura colour for a mech's strongest kit category (3+ stars).
+local AURA_COLORS = {
+	Weapon = Color3.fromRGB(255, 110, 60),
+	Special = Color3.fromRGB(200, 120, 255),
+	Movement = Color3.fromRGB(90, 220, 255),
+	Defense = Color3.fromRGB(110, 255, 150),
+}
 
 local MechAnimator = {}
 MechAnimator.__index = MechAnimator
@@ -92,13 +106,22 @@ function MechAnimator.new(config, getLocalInfo)
 	self.rigs = {}
 	self._connections = {}
 
+	self.dirty = {} -- [mech] = true: (re)build its rig next frame
+	self.watch = {} -- [mech] = DescendantAdded connection
+	self.retryAt = {} -- [mech] = clock: when to re-check an incomplete rig
+
 	local folder = Workspace:WaitForChild("Mechs")
 	local function add(mech: Instance)
 		if mech:IsA("Model") then
-			-- Parts stream in after the model; give it a moment.
-			task.defer(function()
-				if mech.Parent then
-					self.rigs[mech] = self:_buildRig(mech)
+			-- Parts can arrive after the model (replication / streaming, refits): any new
+			-- joint, flame or barrel rebuilds the rig, so no mech is left rigid.
+			self.dirty[mech] = true
+			if self.watch[mech] then
+				self.watch[mech]:Disconnect()
+			end
+			self.watch[mech] = mech.DescendantAdded:Connect(function(descendant)
+				if descendant:IsA("Motor6D") or (descendant:IsA("BasePart") and (descendant.Name == "Flame" or descendant.Name == "Barrel")) then
+					self.dirty[mech] = true
 				end
 			end)
 		end
@@ -111,10 +134,19 @@ function MechAnimator.new(config, getLocalInfo)
 		self._connections,
 		folder.ChildRemoved:Connect(function(mech)
 			local rig = self.rigs[mech]
-			if rig and rig.beamPart then
-				rig.beamPart:Destroy()
+			if rig and rig.beamFx then
+				rig.beamFx:Destroy()
+			end
+			if rig and rig.chargeOrb then
+				rig.chargeOrb.folder:Destroy()
 			end
 			self.rigs[mech] = nil
+			self.dirty[mech] = nil
+			self.retryAt[mech] = nil
+			if self.watch[mech] then
+				self.watch[mech]:Disconnect()
+				self.watch[mech] = nil
+			end
 		end)
 	)
 	table.insert(
@@ -142,9 +174,112 @@ function MechAnimator:_buildRig(mech: Model)
 			table.insert(barrels, { part = descendant, color = descendant.Color, material = descendant.Material })
 		end
 	end
-	local pose = {}
+	local pose, poseVelocity = {}, {}
 	for _, key in POSE_KEYS do
 		pose[key] = 0
+		poseVelocity[key] = 0
+	end
+
+	-- STAR FLAIR (local effects, scaled by the kit's star levels).
+	local movementStars = MechFX.Stars(mech, "Movement")
+	local movementPower = MechFX.Power(movementStars)
+	-- Jet exhaust: a plume of sparks out of every thruster, hotter (blue-white) at 4-5.
+	local jetColor = if movementStars >= 4 then Color3.fromRGB(140, 200, 255) else Color3.fromRGB(255, 160, 70)
+	local flameEmitters = {}
+	for _, flame in flames do
+		local old = flame:FindFirstChild("FXExhaust")
+		if old then
+			old:Destroy()
+		end
+		local plume = Instance.new("ParticleEmitter")
+		plume.Name = "FXExhaust"
+		plume.Color = ColorSequence.new(Color3.new(1, 1, 1), jetColor)
+		plume.LightEmission = 1
+		plume.Rate = 30 * movementPower
+		plume.Lifetime = NumberRange.new(0.12, 0.25 + 0.04 * movementStars)
+		plume.Speed = NumberRange.new(20, 35 * movementPower)
+		plume.SpreadAngle = Vector2.new(8, 8)
+		plume.EmissionDirection = Enum.NormalId.Bottom
+		plume.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9 * movementPower), NumberSequenceKeypoint.new(1, 0) })
+		plume.Enabled = false
+		plume.Parent = flame
+		table.insert(flameEmitters, plume)
+		if movementStars >= 4 then
+			flame.Color = flame.Color:Lerp(jetColor, 0.6)
+		end
+	end
+
+	-- Sword: a glowing slash trail along the blade, wider and longer-lived with stars.
+	local swordTrail = nil
+	local blade = mech:FindFirstChild("Blade", true)
+	if blade and blade:IsA("BasePart") then
+		local weaponStars = MechFX.Stars(mech, "Weapon")
+		for _, child in blade:GetChildren() do
+			if child.Name:sub(1, 7) == "FXSlash" then
+				child:Destroy() -- from an earlier rebuild of this rig
+			end
+		end
+		local long = math.max(blade.Size.X, blade.Size.Y, blade.Size.Z)
+		local axis = if long == blade.Size.Z then Vector3.zAxis elseif long == blade.Size.Y then Vector3.yAxis else Vector3.xAxis
+		local a0 = Instance.new("Attachment")
+		a0.Name = "FXSlash"
+		a0.Position = axis * long * 0.45
+		a0.Parent = blade
+		local a1 = Instance.new("Attachment")
+		a1.Name = "FXSlashTip"
+		a1.Position = -axis * long * 0.45
+		a1.Parent = blade
+		local trail = Instance.new("Trail")
+		trail.Name = "FXSlashTrail"
+		trail.Attachment0 = a0
+		trail.Attachment1 = a1
+		trail.Lifetime = 0.12 + 0.05 * weaponStars
+		trail.LightEmission = 1
+		local edge = MechFX.Tint(Color3.fromRGB(90, 255, 230), weaponStars)
+		trail.Color = ColorSequence.new(Color3.new(1, 1, 1), edge)
+		trail.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 1) })
+		trail.WidthScale = NumberSequence.new(1, 0.3)
+		trail.FaceCamera = true
+		trail.Enabled = false
+		trail.Parent = blade
+		swordTrail = trail
+	end
+
+	-- Power aura: a mech with 3+ stars anywhere crackles with its best category's colour.
+	local aura = nil
+	local best, bestStars = nil, 0
+	for category in AURA_COLORS do
+		local stars = MechFX.Stars(mech, category)
+		if stars > bestStars then
+			best, bestStars = category, stars
+		end
+	end
+	local hull = mech:FindFirstChild("Hull")
+	if hull and hull:IsA("BasePart") and best and bestStars >= 3 then
+		for _, child in hull:GetChildren() do
+			if child.Name == "FXAura" or child.Name == "FXAuraLight" then
+				child:Destroy()
+			end
+		end
+		local color = AURA_COLORS[best]
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Name = "FXAura"
+		emitter.Color = ColorSequence.new(Color3.new(1, 1, 1), color)
+		emitter.LightEmission = 1
+		emitter.Rate = 4 * (bestStars - 2) ^ 1.6
+		emitter.Lifetime = NumberRange.new(0.5, 1)
+		emitter.Speed = NumberRange.new(2, 6)
+		emitter.SpreadAngle = Vector2.new(180, 180)
+		emitter.Acceleration = Vector3.new(0, 8, 0)
+		emitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 0) })
+		emitter.Parent = hull
+		local light = Instance.new("PointLight")
+		light.Name = "FXAuraLight"
+		light.Color = color
+		light.Range = 10 + 4 * bestStars
+		light.Brightness = 0.6
+		light.Parent = hull
+		aura = { emitter = emitter, light = light, stars = bestStars }
 	end
 
 	-- Which muzzle a Lance Beam fires from (for drawing other players' beams).
@@ -173,7 +308,17 @@ function MechAnimator:_buildRig(mech: Model)
 		flames = flames,
 		shield = mech:FindFirstChild("CockpitShield"),
 		pose = pose,
+		poseVelocity = poseVelocity,
+		flameEmitters = flameEmitters,
+		swordTrail = swordTrail,
+		aura = aura,
+		movementStars = movementStars,
 		phase = 0,
+		cycle = 0,
+		squash = 0,
+		squashVelocity = 0,
+		lastVy = 0,
+		wasGrounded = true,
 		spinAngle = 0,
 		spinRate = 0,
 		canopy = 0,
@@ -191,7 +336,7 @@ function MechAnimator:_buildRig(mech: Model)
 		barrier = mech:FindFirstChild("Barrier", true),
 		laserEmitter = mech:FindFirstChild("LaserEmitter", true),
 		beamMuzzle = beamMuzzle,
-		beamPart = nil,
+		beamFx = nil,
 		barrierShown = 0,
 		damage = MechAnimator._damageEffects(mech),
 		nextSparkBurst = 0,
@@ -298,7 +443,42 @@ function MechAnimator._damageEffects(mech: Model)
 	return { sparks = sparks, smokes = smokes, flames = flames, flash = flash, crackle = crackle, flashUntil = 0 }
 end
 
+-- Joints every mech must have before it can animate.
+local REQUIRED_MOTORS = { "Waist", "LeftHip", "RightHip", "LeftKnee", "RightKnee" }
+
+local function complete(rig): boolean
+	for _, name in REQUIRED_MOTORS do
+		local motor = rig.motors[name]
+		if not motor or not motor.Parent then
+			return false
+		end
+	end
+	return true
+end
+
 function MechAnimator:_step(dt: number)
+	-- (Re)build rigs for new / changed mechs, keeping the pose so nothing snaps.
+	local now = os.clock()
+	for mech in self.dirty do
+		self.dirty[mech] = nil
+		if mech.Parent then
+			local old = self.rigs[mech]
+			local rig = self:_buildRig(mech)
+			if old then
+				rig.pose, rig.poseVelocity, rig.phase, rig.cycle = old.pose, old.poseVelocity, old.phase, old.cycle
+				rig.beamFx = old.beamFx
+				rig.beamRamp = old.beamRamp
+				rig.chargeOrb = old.chargeOrb
+			end
+			self.rigs[mech] = rig
+		end
+	end
+	for mech, rig in self.rigs do
+		if not complete(rig) and now >= (self.retryAt[mech] or 0) then
+			self.retryAt[mech] = now + 0.5
+			self.dirty[mech] = true -- still missing joints: look again shortly
+		end
+	end
 	for mech, rig in self.rigs do
 		if mech.Parent and mech.PrimaryPart then
 			self:_animate(mech, rig, dt)
@@ -363,6 +543,18 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 			rig.sounds.Dash:Play()
 		end
 	end
+	-- Dash: an afterimage left behind and a ring blown out the back.
+	if stateName == "Dashing" and rig.lastState ~= "Dashing" and not destroyed then
+		local stars = rig.movementStars
+		local color = MechFX.Tint(Color3.fromRGB(90, 220, 255), stars)
+		MechFX.Afterimage(mech, color, 0.3 + 0.06 * stars, 10 + 4 * stars)
+		if stars >= 2 then
+			local back = -root.AssemblyLinearVelocity
+			if back.Magnitude > 1 then
+				MechFX.Shockwave(root.Position + back.Unit * 4, 6 + 2 * MechFX.Power(stars), color, 0.3, 0.3, back.Unit)
+			end
+		end
+	end
 	rig.lastJets = jets
 	rig.lastState = stateName
 
@@ -377,6 +569,25 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 		target[key] = 0
 	end
 	target.rightShoulder = aimPitch
+	local t = os.clock()
+	local grounded = GROUNDED_STATES[stateName] == true
+	local walking = not destroyed and not kneel and (grounded or stateName == "WallRunning") and stateName ~= "Sliding"
+
+	-- Landing: squash on touchdown, scaled by how hard it came down.
+	if grounded and not rig.wasGrounded and rig.lastVy < -20 then
+		local impact = math.min(-rig.lastVy, 120)
+		rig.squashVelocity -= impact * A.LandSquash
+		-- Hard landings slam: dust and a ring, bigger with Movement stars.
+		if impact > 45 then
+			local feet = root.Position - Vector3.new(0, 8, 0)
+			local power = MechFX.Power(rig.movementStars)
+			MechFX.Dust(feet, 2.5 * power, 8 + rig.movementStars * 3)
+			MechFX.Shockwave(feet, (impact / 10) * power, Color3.fromRGB(210, 195, 170), 0.4, 0.3)
+			MechFX.Shake(feet, impact / 30 * power, 120)
+		end
+	end
+	rig.wasGrounded = grounded
+	rig.lastVy = v.Y
 
 	if destroyed then
 		target.rootY = -1.5
@@ -390,51 +601,75 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 		target.leftAnkle, target.rightAnkle = 35, 35
 		target.waistPitch = -8
 	elseif stateName == "Stomping" then
-		target.waistPitch = -15
-		target.leftHip, target.rightHip = -5, -5
-		target.leftKnee, target.rightKnee = -5, -5
+		-- Slam: knees up, hunched over, fist cocked.
+		target.waistPitch = -24
+		target.leftHip, target.rightHip = 35, 35
+		target.leftKnee, target.rightKnee = -60, -60
+		target.leftAnkle, target.rightAnkle = 20, 20
+		target.leftShoulder = 60
 	elseif stateName == "Dashing" then
-		target.waistPitch = -12
-		target.leftHip, target.rightHip = -15, -20
-		target.leftKnee, target.rightKnee = -30, -35
-	elseif stateName == "WallRunning" or GROUNDED_STATES[stateName] then
-		-- Walk / run cycle (also runs along walls).
-		local amp = math.clamp(speed / 30, 0, 1.3)
-		rig.phase = (rig.phase + speed * dt * 2 * math.pi / A.StrideLength) % (2 * math.pi)
-		local phase = rig.phase
-		local function leg(p: number)
-			local hip = math.sin(p) * A.ThighSwing * amp
-			local knee = -(5 + A.KneeBend * amp * math.max(0, math.cos(p)))
-			return hip, knee, -(hip + knee) * 0.5
-		end
-		target.leftHip, target.leftKnee, target.leftAnkle = leg(phase)
-		target.rightHip, target.rightKnee, target.rightAnkle = leg(phase + math.pi)
-		target.rootY = -math.abs(math.sin(phase)) * A.BodyBob * amp
-		target.leftShoulder = -target.leftHip * 0.4
+		-- Lunge: thrown forward, legs split wide, arm flung back.
+		target.waistPitch = -20
+		target.leftHip, target.rightHip = -30, 35
+		target.leftKnee, target.rightKnee = -45, -25
+		target.leftAnkle, target.rightAnkle = 20, 0
+		target.leftShoulder = -35
+		target.leftShoulderRoll = -15
+	elseif walking then
+		-- Lean into speed and strafes; wall runs lean off the wall. (The stride itself is
+		-- layered on below.)
 		target.waistPitch = -math.clamp(forwardSpeed * A.LeanPerSpeed, -A.MaxLean, A.MaxLean)
 		target.waistRoll = -localV.X * A.StrafeRoll
 		if stateName == "WallRunning" then
-			target.waistRoll += wallSide * A.WallRunRoll -- lean away from the wall
+			target.waistRoll += wallSide * A.WallRunRoll
 		end
+		if stateName == "Sprinting" then
+			target.waistPitch -= 4
+		end
+		target.leftKnee, target.rightKnee = -6, -6 -- never locked straight
+		target.leftAnkle, target.rightAnkle = 3, 3
+	elseif stateName == "Sliding" then
+		target.rootY = -1.2
+		target.waistPitch = 10
+		target.leftHip, target.rightHip = 55, 15
+		target.leftKnee, target.rightKnee = -15, -90
+		target.leftAnkle, target.rightAnkle = 10, 40
+		target.leftShoulderRoll = -35
+	elseif jets then
+		-- Flying: legs trail behind the motion and swing like a pendulum, body pitched
+		-- into the flight, thrust shudder.
+		local sway = math.sin(t * 2.6)
+		local trail = math.clamp(forwardSpeed * 0.9, -30, 45)
+		target.leftHip, target.rightHip = -trail * 0.6 + 4 + sway * 5, -trail * 0.6 - sway * 5
+		target.leftKnee, target.rightKnee = -18 - sway * 6, -26 + sway * 6
+		target.leftAnkle, target.rightAnkle = 22, 22
+		target.waistPitch = -math.clamp(forwardSpeed * A.LeanPerSpeed * 1.4, -A.MaxLean, A.MaxLean * 1.8)
+		target.waistRoll = -localV.X * A.StrafeRoll * 1.3
+		target.rootY = math.sin(t * 7) * 0.12
+		target.leftShoulder = -18
+		target.leftShoulderRoll = -12
 	else
-		-- Airborne: tuck, or hang while the jets burn.
-		if jets then
-			target.leftHip, target.rightHip = 8, 4
-			target.leftKnee, target.rightKnee = -15, -20
-			target.leftAnkle, target.rightAnkle = 15, 15
+		-- Falling / rising: tuck going up, legs reaching down to land coming down.
+		local rise = math.clamp(v.Y / 40, -1, 1)
+		if rise > 0 then
+			target.leftHip, target.rightHip = 40 * rise, 18 * rise
+			target.leftKnee, target.rightKnee = -70 * rise, -45 * rise
+			target.leftAnkle, target.rightAnkle = 20, 15
 		else
-			target.leftHip, target.rightHip = 20, 10
-			target.leftKnee, target.rightKnee = -35, -45
-			target.leftAnkle, target.rightAnkle = 10, 15
+			local fall = -rise
+			target.leftHip, target.rightHip = 12 + 8 * fall, -6 * fall
+			target.leftKnee, target.rightKnee = -22, -14
+			target.leftAnkle, target.rightAnkle = 6, 10
+			target.leftShoulder = 20 * fall
+			target.leftShoulderRoll = -25 * fall
 		end
 		target.waistPitch = -math.clamp(forwardSpeed * A.LeanPerSpeed * 0.6, -A.MaxLean, A.MaxLean)
 		target.waistRoll = -localV.X * A.StrafeRoll * 0.6
-		target.leftShoulder = -10
 	end
 
 	if stunned then
 		target.waistPitch -= 16
-		target.waistRoll += math.sin(os.clock() * 40) * 3
+		target.waistRoll += math.sin(t * 40) * 3
 		target.leftShoulder = -15
 		target.rightShoulder = -25
 	end
@@ -446,15 +681,76 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 		target.waistPitch += 6
 	end
 
-	-- Smooth toward the target pose (fluid transitions between states).
-	local pose = rig.pose
+	-- Every channel springs toward its target: heavy, with a little overshoot.
+	local pose, poseVelocity = rig.pose, rig.poseVelocity
+	local steps = math.max(1, math.ceil(dt * 240))
+	local h = dt / steps
 	for _, key in POSE_KEYS do
-		pose[key] = expLerp(pose[key], target[key], A.Smoothing, dt)
+		local x, vel, goal = pose[key], poseVelocity[key], target[key]
+		for _ = 1, steps do
+			vel += ((goal - x) * A.PoseStiffness - vel * A.PoseDamping) * h
+			x += vel * h
+		end
+		pose[key], poseVelocity[key] = x, vel
 	end
 	pose.rightShoulder = if stunned then pose.rightShoulder else target.rightShoulder -- aim stays crisp
 
+	-- Landing squash spring.
+	rig.squashVelocity += (-rig.squash * 160 - rig.squashVelocity * 11) * dt
+	rig.squash += rig.squashVelocity * dt
+
+	-- STRIDE, layered on the sprung pose so it never smears: the hip swings forward
+	-- quickly and pushes back slowly (planted), the knee lifts on the swing, the toes
+	-- push off, the body drops onto each footfall and sways over the planted leg, and
+	-- the hips twist against the shoulders.
+	rig.cycle = expLerp(rig.cycle, if walking and speed > 1 then 1 else 0, A.CycleSmoothing, dt)
+	local amp = math.clamp(speed / 30, 0, 1.3) * rig.cycle
+	local previousPhase = rig.phase
+	rig.phase = (rig.phase + speed * dt * 2 * math.pi / A.StrideLength) % (2 * math.pi)
+	local phase = rig.phase
+	local function leg(p: number)
+		local swingForward = math.max(0, math.cos(p)) -- hip moving forward = foot in the air
+		local hip = (math.sin(p) + 0.18 * math.sin(2 * p)) * A.ThighSwing * amp
+		local knee = -A.KneeBend * amp * swingForward ^ 1.4
+		local ankle = -(hip + knee) * 0.55 + 14 * amp * math.max(0, -math.cos(p)) ^ 3 -- toe-off
+		return hip, knee, ankle
+	end
+	local lHip, lKnee, lAnkle = leg(phase)
+	local rHip, rKnee, rAnkle = leg(phase + math.pi)
+	-- Footfalls at phase pi/2 (left) and 3pi/2 (right): body lowest just after each.
+	local fall = 0.5 + 0.5 * math.cos(2 * phase - math.pi - 0.35)
+	local out = table.clone(pose)
+	out.leftHip += lHip
+	out.rightHip += rHip
+	out.leftKnee += lKnee
+	out.rightKnee += rKnee
+	out.leftAnkle += lAnkle
+	out.rightAnkle += rAnkle
+	out.rootY += -fall * A.BodyBob * amp + rig.squash
+	out.leftKnee += rig.squash * 25
+	out.rightKnee += rig.squash * 25
+	out.waistRoll += math.cos(phase) * A.StepSway * amp -- over the planted leg
+	out.waistYaw += -math.sin(phase) * A.StepTwist * amp
+	out.leftShoulder += -lHip * A.ArmSwing
+	-- Heavy footfalls: your own mech's camera thumps (MechClient listens).
+	if amp > 0.15 and self.onFootfall then
+		local function crossedPhase(mark: number)
+			local a, b = previousPhase, phase
+			if b < a then
+				b += 2 * math.pi
+			end
+			return (a < mark and b >= mark) or (a < mark + 2 * math.pi and b >= mark + 2 * math.pi)
+		end
+		if crossedPhase(math.pi / 2) or crossedPhase(3 * math.pi / 2) then
+			self.onFootfall(mech, amp, if crossedPhase(math.pi / 2) then -1 else 1)
+			if amp > 0.7 and stateName ~= "WallRunning" then
+				MechFX.Dust(root.Position - Vector3.new(0, 8, 0), 1.5 * MechFX.Power(rig.movementStars), 3 + rig.movementStars)
+			end
+		end
+	end
+
 	-- Arc Blade: slash (keyframed) or parry guard, layered on the right arm.
-	local rightPitch, rightYaw, rightRoll = pose.rightShoulder, 0, 0
+	local rightPitch, rightYaw, rightRoll = out.rightShoulder, 0, 0
 	local swingTwist = 0
 	if not destroyed then
 		if swingTime then
@@ -463,7 +759,7 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 			if w <= 0 and not info then
 				rig.swingStart = nil
 			end
-			rightPitch = lerp(rightPitch, pitch + pose.rightShoulder * 0.3, w)
+			rightPitch = lerp(rightPitch, pitch + out.rightShoulder * 0.3, w)
 			rightYaw, rightRoll, swingTwist = yaw * w, roll * w, twist * w
 		elseif parrying then
 			-- Blade across the front of the hull.
@@ -472,7 +768,7 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 	end
 
 	-- Punch overlay (keyframed, not smoothed, so the swing stays snappy).
-	local leftShoulder, leftRoll, waistYaw = pose.leftShoulder, pose.leftShoulderRoll, pose.waistYaw
+	local leftShoulder, leftRoll, waistYaw = out.leftShoulder, out.leftShoulderRoll, out.waistYaw
 	if punchTime and not destroyed then
 		local W, S, R = P.WindupTime, P.StrikeTime, P.RecoverTime
 		local from, to = A.PunchWindup, A.PunchStrike
@@ -508,15 +804,15 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 		end
 	end
 	if motors.RootJoint then
-		motors.RootJoint.Transform = CFrame.new(0, pose.rootY, 0)
+		motors.RootJoint.Transform = CFrame.new(0, out.rootY, 0)
 	end
-	rotate("Waist", pose.waistPitch, pose.waistRoll, waistYaw + swingTwist)
-	rotate("LeftHip", pose.leftHip)
-	rotate("RightHip", pose.rightHip)
-	rotate("LeftKnee", pose.leftKnee)
-	rotate("RightKnee", pose.rightKnee)
-	rotate("LeftAnkle", pose.leftAnkle)
-	rotate("RightAnkle", pose.rightAnkle)
+	rotate("Waist", out.waistPitch, out.waistRoll, waistYaw + swingTwist)
+	rotate("LeftHip", out.leftHip)
+	rotate("RightHip", out.rightHip)
+	rotate("LeftKnee", out.leftKnee)
+	rotate("RightKnee", out.rightKnee)
+	rotate("LeftAnkle", out.leftAnkle)
+	rotate("RightAnkle", out.rightAnkle)
 	rotate("LeftShoulder", leftShoulder, leftRoll)
 	rotate("RightShoulder", rightPitch, rightRoll, rightYaw)
 
@@ -535,6 +831,9 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 	-- Thruster flames for jets and dashes.
 	local flamesOn = not destroyed and (jets or stateName == "Dashing")
 	if flamesOn ~= rig.flamesOn then
+		for _, plume in rig.flameEmitters do
+			plume.Enabled = flamesOn
+		end
 		rig.flamesOn = flamesOn
 		for _, flame in rig.flames do
 			flame.Transparency = if flamesOn then 0.15 else 1
@@ -543,6 +842,19 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 				light.Enabled = flamesOn
 			end
 		end
+	end
+
+	-- Sword slash trail while swinging / parrying.
+	if rig.swordTrail then
+		local slashing = not destroyed and (swingTime ~= nil or parrying)
+		if rig.swordTrail.Enabled ~= slashing then
+			rig.swordTrail.Enabled = slashing
+		end
+	end
+	-- Power aura breathes.
+	if rig.aura then
+		rig.aura.light.Brightness = 0.5 + 0.4 * rig.aura.stars * (0.5 + 0.5 * math.sin(os.clock() * 3))
+		rig.aura.emitter.Enabled = not destroyed
 	end
 
 	-- Minigun barrels glow as they heat up.
@@ -585,49 +897,111 @@ function MechAnimator:_animate(mech: Model, rig, dt: number)
 		end
 	end
 
-	-- Sunder Laser charge glow.
+	-- Sunder Laser charge: an energy orb swells at the emitter, energy streams into it
+	-- from all around, and lightning crackles onto it as it nears full.
 	local emitter = rig.laserEmitter
 	if emitter then
+		local L = KitConfig.LaserPulse
 		local light = emitter:FindFirstChild("ChargeLight")
 		if not light then
 			light = Instance.new("PointLight")
 			light.Name = "ChargeLight"
-			light.Color = KitConfig.LaserPulse.Color
+			light.Color = L.Color
 			light.Range = 18
 			light.Brightness = 0
 			light.Parent = emitter
 		end
-		local glow = if charging then 2 + math.sin(os.clock() * 30) * 1.5 + 4 else 0
-		light.Brightness = expLerp(light.Brightness, glow, 12, dt)
+		if charging and not rig.chargeStart then
+			rig.chargeStart = os.clock()
+		elseif not charging then
+			rig.chargeStart = nil
+		end
+		local progress = 0
+		if charging then
+			local elapsed = if info and info.chargeTime then info.chargeTime else os.clock() - (rig.chargeStart or os.clock())
+			progress = math.clamp(elapsed / L.ChargeTime, 0, 1)
+		end
+		local stars = MechFX.Stars(mech, "Special")
+		local power = MechFX.Power(stars)
+		local color = MechFX.Tint(L.Color, stars)
+		light.Color = color
+		light.Range = 18 + 20 * progress
+		light.Brightness = expLerp(light.Brightness, if charging then 3 + 9 * progress + math.sin(os.clock() * 30) * 1.5 else 0, 12, dt)
+
+		local orb = rig.chargeOrb
+		if charging then
+			if not orb then
+				local core = Instance.new("Part")
+				core.Name = "ChargeOrb"
+				core.Shape = Enum.PartType.Ball
+				core.Anchored = true
+				core.CanCollide = false
+				core.CanQuery = false
+				core.CanTouch = false
+				core.CastShadow = false
+				core.Material = Enum.Material.Neon
+				core.Color = Color3.new(1, 1, 1)
+				local glow = core:Clone()
+				glow.Name = "ChargeGlow"
+				glow.Material = Enum.Material.ForceField
+				glow.Color = color
+				-- Energy pulled inward from a shell around the orb.
+				local shell = core:Clone()
+				shell.Name = "ChargeShell"
+				shell.Transparency = 1
+				local inflow = Instance.new("ParticleEmitter")
+				inflow.Shape = Enum.ParticleEmitterShape.Sphere
+				inflow.ShapeInOut = Enum.ParticleEmitterShapeInOut.Inward
+				inflow.ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface
+				inflow.Color = ColorSequence.new(color, Color3.new(1, 1, 1))
+				inflow.LightEmission = 1
+				inflow.Lifetime = NumberRange.new(0.25, 0.35)
+				inflow.Speed = NumberRange.new(28, 40)
+				inflow.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 0.6) })
+				inflow.Orientation = Enum.ParticleOrientation.VelocityParallel
+				inflow.Squash = NumberSequence.new(2)
+				inflow.Parent = shell
+				local folder = Instance.new("Folder")
+				folder.Name = "ChargeFX"
+				core.Parent, glow.Parent, shell.Parent = folder, folder, folder
+				folder.Parent = Workspace.CurrentCamera
+				orb = { folder = folder, core = core, glow = glow, shell = shell, inflow = inflow, nextBolt = 0 }
+				rig.chargeOrb = orb
+			end
+			local at = emitter.Position
+			local size = (0.6 + 5 * progress ^ 1.5) * power * (1 + math.sin(os.clock() * 40) * 0.08)
+			orb.core.Size = Vector3.one * size * 0.6
+			orb.core.CFrame = CFrame.new(at)
+			orb.glow.Size = Vector3.one * size * 1.3
+			orb.glow.CFrame = CFrame.new(at)
+			orb.shell.Size = Vector3.one * (10 + 6 * power)
+			orb.shell.CFrame = CFrame.new(at)
+			orb.inflow.Rate = 40 + 160 * progress * power
+			if progress > 0.5 and os.clock() >= orb.nextBolt then
+				orb.nextBolt = os.clock() + 0.12 - 0.08 * progress
+				local out = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5).Unit
+				MechFX.Lightning(at + out * (6 + 4 * power), at, color, 0.2 * power, 0.1)
+			end
+		elseif orb then
+			orb.folder:Destroy()
+			rig.chargeOrb = nil
+		end
 	end
 
 	-- Other players' Lance Beams (your own is drawn by MechBeam).
 	local beamOn = not info and not destroyed and mech:GetAttribute("BeamOn") == true
 	local beamEnd = mech:GetAttribute("BeamEnd")
 	if beamOn and rig.beamMuzzle and typeof(beamEnd) == "Vector3" then
-		local beamPart = rig.beamPart
-		if not beamPart then
-			beamPart = Instance.new("Part")
-			beamPart.Name = "RemoteBeam"
-			beamPart.Anchored = true
-			beamPart.CanCollide = false
-			beamPart.CanQuery = false
-			beamPart.CanTouch = false
-			beamPart.CastShadow = false
-			beamPart.Material = Enum.Material.Neon
-			beamPart.Shape = Enum.PartType.Cylinder
-			beamPart.Color = Color3.fromRGB(150, 110, 255)
-			rig.beamPart = beamPart
+		-- Same inferno-style beam as the pilot sees, from the server's lock ramp
+		-- (smoothed, since it arrives in tenths).
+		if not rig.beamFx then
+			rig.beamFx = LanceBeamFX.new()
 		end
-		local from = rig.beamMuzzle.Position
-		local length = (beamEnd - from).Magnitude
-		if length > 0.1 then
-			beamPart.Size = Vector3.new(length, 0.6, 0.6)
-			beamPart.CFrame = CFrame.lookAt(from:Lerp(beamEnd, 0.5), beamEnd) * CFrame.Angles(0, math.pi / 2, 0)
-			beamPart.Parent = Workspace.CurrentCamera
-		end
-	elseif rig.beamPart and rig.beamPart.Parent then
-		rig.beamPart.Parent = nil
+		rig.beamRamp = expLerp(rig.beamRamp or 0, mech:GetAttribute("BeamRamp") or 0, 8, dt)
+		rig.beamFx:Draw(rig.beamMuzzle.Position, beamEnd, rig.beamRamp, MechFX.Stars(mech, "Weapon"), dt)
+	elseif rig.beamFx then
+		rig.beamFx:Hide()
+		rig.beamRamp = 0
 	end
 
 	-- Battle damage: sparks below SparkBelow health, smoke (+ flames) below SmokeBelow,
@@ -688,6 +1062,10 @@ function MechAnimator:Destroy()
 	for _, connection in self._connections do
 		connection:Disconnect()
 	end
+	for _, connection in self.watch do
+		connection:Disconnect()
+	end
+	table.clear(self.watch)
 	table.clear(self.rigs)
 end
 

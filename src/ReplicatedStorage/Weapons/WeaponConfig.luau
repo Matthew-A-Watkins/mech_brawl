@@ -97,7 +97,7 @@ Config.Weapons = {
 		DrawTime = 0.5, -- Can't fire until the draw animation finishes.
 
 		MagazineSize = 12,
-		ReloadTime = 1.4, -- Infinite reserve: a reload always fills the magazine.
+		ReloadTime = 1.05, -- Infinite reserve: a reload always fills the magazine.
 		FireInterval = 0.14, -- Semi-auto: one shot per click, at most ~7 per second.
 		FireBuffer = 0.1, -- Clicking this early still fires the moment the gun is ready.
 
@@ -146,7 +146,7 @@ Config.Weapons = {
 		DrawTime = 0.65,
 
 		MagazineSize = 30,
-		ReloadTime = 2.2, -- Two-handed reload: left hand swaps the magazine.
+		ReloadTime = 1.65, -- Two-handed reload: left hand swaps the magazine.
 		FireInterval = 0.1, -- 600 rounds per minute.
 		FireBuffer = 0.1,
 
@@ -205,9 +205,9 @@ Config.Weapons = {
 
 		-- One shot, then it cycles: drops out of the scope, ejects the cell, loads a new one.
 		MagazineSize = 1,
-		ReloadTime = 1.5,
+		ReloadTime = 1.15, -- The bolt cycle.
 		AutoReload = true, -- Starts reloading on its own after each shot...
-		AutoReloadDelay = 0.25, -- ...after this long (so you see the shot land).
+		AutoReloadDelay = 0.12, -- ...after this long (so you see the shot land).
 		FireInterval = 0.2,
 		FireBuffer = 0.1,
 

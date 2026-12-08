@@ -38,6 +38,7 @@ local Workspace = game:GetService("Workspace")
 
 local BulletRenderer = require(script.Parent.BulletRenderer)
 local DamageNumbers = require(script.Parent.DamageNumbers)
+local MechFX = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Client"):WaitForChild("MechFX"))
 local WeaponHud = require(script.Parent.WeaponHud)
 
 local ACTION_SLOT = "Weapon_Slot"
@@ -48,38 +49,93 @@ local BIND_PRIORITY = Enum.RenderPriority.Camera.Value + 1
 local TAU = math.pi * 2
 
 -- Reload timelines (fractions of ReloadTime), chosen by the item's Reload.Style.
+-- Stylized: anticipation, fast snaps, overshoot, things flung off-screen.
 local RELOAD_STYLES = {
-	-- Pistol: gun rolls over, cell drops out of the grip, new one slides in.
+	-- Pistol: flick the gun up, the cell spits out spinning, the left hand comes up
+	-- from below and slaps a fresh one in, the slide slams home (if it was empty).
 	OneHand = {
-		TiltIn = 0.18,
-		TiltOutStart = 0.82,
-		MagOutStart = 0.12,
-		MagOutEnd = 0.32,
-		MagInStart = 0.42,
-		MagInEnd = 0.68,
-		RackStart = 0.8,
-		RackEnd = 0.88,
+		TiltIn = 0.14,
+		TiltOutStart = 0.76,
+		TiltOutEnd = 0.94,
+		MagOutStart = 0.06,
+		MagOutEnd = 0.24,
+		HandInStart = 0.24,
+		HandInEnd = 0.46,
+		MagInStart = 0.46,
+		MagInEnd = 0.54,
+		HandOutStart = 0.56,
+		HandOutEnd = 0.72,
+		RackStart = 0.62,
+		RackEnd = 0.66,
 	},
-	-- AR: left hand reaches the mag, pulls it, brings a new one up, returns to the handguard.
+	-- AR: the left hand yanks the mag and flings it, dips for a fresh one, slaps it in,
+	-- and (if empty) reaches over and rips the charging handle.
 	TwoHand = {
-		TiltIn = 0.15,
-		TiltOutStart = 0.82,
-		ReachStart = 0.08,
-		ReachEnd = 0.22,
-		MagOutStart = 0.24,
-		MagOutEnd = 0.4,
-		MagInStart = 0.42,
-		MagInEnd = 0.62,
-		ReturnStart = 0.64,
-		ReturnEnd = 0.8,
-		RackStart = 0.76,
-		RackEnd = 0.86,
+		TiltIn = 0.12,
+		TiltOutStart = 0.8,
+		TiltOutEnd = 0.96,
+		ReachStart = 0.03,
+		ReachEnd = 0.15,
+		YankEnd = 0.25,
+		MagOutStart = 0.15,
+		TossEnd = 0.4,
+		FetchEnd = 0.54,
+		MagInStart = 0.54,
+		MagInEnd = 0.6,
+		ReturnStart = 0.62, -- not empty: straight back to the handguard
+		ReturnEnd = 0.74,
+		ToBoltEnd = 0.7, -- empty: over to the charging handle...
+		RackStart = 0.76, -- ...pull, let go...
+		RackEnd = 0.79,
+		BoltReturnStart = 0.8, -- ...and back
+		BoltReturnEnd = 0.92,
+	},
+	-- Sniper, after every shot: right hand to the bolt, lift, rip back (round spins
+	-- out), drive forward, lock down, hand back to the grip.
+	BoltAction = {
+		TiltIn = 0.12,
+		TiltOutStart = 0.72,
+		TiltOutEnd = 0.92,
+		HandToBoltEnd = 0.12,
+		LiftEnd = 0.22,
+		PullEnd = 0.34,
+		EjectStart = 0.28,
+		EjectEnd = 0.55,
+		PushStart = 0.42,
+		PushEnd = 0.51,
+		LockEnd = 0.57,
+		HandBackStart = 0.6,
+		HandBackEnd = 0.76,
 	},
 }
 
+local function ramp(a: number, b: number, t: number): number
+	return math.clamp((t - a) / (b - a), 0, 1)
+end
+
 local function smoothstep(a: number, b: number, t: number): number
-	local x = math.clamp((t - a) / (b - a), 0, 1)
+	local x = ramp(a, b, t)
 	return x * x * (3 - 2 * x)
+end
+
+local function easeOut(x: number): number
+	return 1 - (1 - x) ^ 3
+end
+
+local function easeIn(x: number): number
+	return x * x * x
+end
+
+-- 0 -> 1 overshooting a little past 1 first.
+local function easeOutBack(x: number): number
+	local c1 = 1.70158
+	local c3 = c1 + 1
+	return 1 + c3 * (x - 1) ^ 3 + c1 * (x - 1) ^ 2
+end
+
+-- A group moved by `move` and spun by `spin` degrees about its own `center` (item space).
+local function tumble(center: Vector3, move: Vector3, spin: Vector3): CFrame
+	return CFrame.new(center + move) * CFrame.Angles(math.rad(spin.X), math.rad(spin.Y), math.rad(spin.Z)) * CFrame.new(-center)
 end
 
 local function crossed(previous: number, current: number, mark: number?): boolean
@@ -629,6 +685,15 @@ function WeaponController:_clearAnimations()
 	viewmodel:SetLayer("Swing", nil)
 	viewmodel:SetGroupOffset("Magazine", nil)
 	viewmodel:SetGroupOffset("LeftArm", nil)
+	viewmodel:SetGroupOffset("RightArm", nil)
+	viewmodel:SetGroupVisible("Magazine", true)
+	local item = self.item
+	if item and item.LeftArmReloadOnly then
+		viewmodel:SetGroupVisible("LeftArm", false)
+	end
+	if item and item.Reload and item.Reload.Style == "BoltAction" then
+		viewmodel:SetGroupOffset("Bolt", nil)
+	end
 	self.hud:SetReload(nil)
 end
 
@@ -639,42 +704,209 @@ function WeaponController:_finishReload()
 	self.hud:SetAmmo(def.MagazineSize, def.MagazineSize)
 end
 
+-- Gun tilt shared by every style: snaps in (overshooting), eases out.
+function WeaponController:_reloadTilt(info, T, t: number)
+	local tilt = easeOutBack(ramp(0, T.TiltIn, t)) * (1 - smoothstep(T.TiltOutStart, T.TiltOutEnd, t))
+	self.viewmodel:SetLayer("Reload", info.TiltPosition * tilt, info.TiltRotation * tilt)
+end
+
 function WeaponController:_animateReload(previous: number, t: number)
-	local viewmodel = self.viewmodel
 	local info = self.item.Reload
 	local T = RELOAD_STYLES[info.Style]
+	if not T then
+		return
+	end
+	self:_reloadTilt(info, T, t)
+	if info.Style == "OneHand" then
+		self:_reloadOneHand(info, T, previous, t)
+	elseif info.Style == "TwoHand" then
+		self:_reloadTwoHand(info, T, previous, t)
+	elseif info.Style == "BoltAction" then
+		self:_reloadBoltAction(info, T, previous, t)
+	end
+	if crossed(previous, t, T.TiltOutEnd) then
+		self.viewmodel:Kick(Vector3.new(0, -0.02, 0), Vector3.new(-3, 0, 2)) -- settles with a bounce
+	end
+end
 
-	-- Tilt the gun to present the magazine, then bring it back.
-	local tilt = smoothstep(0, T.TiltIn, t) * (1 - smoothstep(T.TiltOutStart, 1, t))
-	viewmodel:SetLayer("Reload", info.TiltPosition * tilt, info.TiltRotation * tilt)
+-- Pistol: cell spits out spinning; a left hand appears with a new one and slaps it in.
+function WeaponController:_reloadOneHand(info, T, previous: number, t: number)
+	local viewmodel = self.viewmodel
+	local axis, center = info.MagAxis, info.MagCenter
+	local seatedFrom = axis * 0.5 -- where the new cell starts its slap, below the grip
 
-	-- Old mag drops (accelerating), new mag comes in (decelerating).
-	local drop
-	if t < T.MagInStart then
-		local out = math.clamp((t - T.MagOutStart) / (T.MagOutEnd - T.MagOutStart), 0, 1)
-		drop = info.MagDrop * out * out
+	-- Old cell: falls away (accelerating), drifting left, tumbling. Gone at MagOutEnd.
+	-- New cell: rides up in the left hand, then is slapped home.
+	local hand = nil
+	if t < T.HandInStart then
+		local x = ramp(T.MagOutStart, T.MagOutEnd, t)
+		local move = axis * info.MagDrop * easeIn(x) + Vector3.new(-0.35, 0, 0) * x
+		viewmodel:SetGroupOffset("Magazine", tumble(center, move, info.MagSpin * x))
+		viewmodel:SetGroupVisible("Magazine", t < T.MagOutEnd)
+	elseif t < T.HandOutStart then
+		if t < T.MagInStart then
+			local x = easeOut(ramp(T.HandInStart, T.HandInEnd, t))
+			hand = info.HandFrom:Lerp(seatedFrom, x)
+		else
+			hand = seatedFrom * (1 - easeIn(ramp(T.MagInStart, T.MagInEnd, t)))
+		end
+		viewmodel:SetGroupVisible("Magazine", true)
+		viewmodel:SetGroupOffset("Magazine", CFrame.new(hand))
 	else
-		drop = info.MagDrop * (1 - smoothstep(T.MagInStart, T.MagInEnd, t))
+		viewmodel:SetGroupOffset("Magazine", nil)
+		local x = easeIn(ramp(T.HandOutStart, T.HandOutEnd, t))
+		hand = Vector3.zero:Lerp(info.HandFrom, x)
+		if t >= T.HandOutEnd then
+			hand = nil
+		end
 	end
-	local magOffset = info.MagAxis * drop
-	viewmodel:SetGroupOffset("Magazine", CFrame.new(magOffset))
-
-	-- Two-handed: the left hand travels to the mag, carries it out and back in, returns.
-	if T.ReachStart and info.HandToMag then
-		local reach = smoothstep(T.ReachStart, T.ReachEnd, t) * (1 - smoothstep(T.ReturnStart, T.ReturnEnd, t))
-		viewmodel:SetGroupOffset("LeftArm", CFrame.new(info.HandToMag * reach + magOffset))
-	end
+	viewmodel:SetGroupVisible("LeftArm", hand ~= nil)
+	viewmodel:SetGroupOffset("LeftArm", if hand then CFrame.new(hand) else nil)
 
 	if crossed(previous, t, T.MagOutStart) then
 		self:_weaponSound("MagOut")
+		viewmodel:Kick(Vector3.new(0, 0.03, 0), Vector3.new(6, 0, -4))
 	end
 	if crossed(previous, t, T.MagInEnd) then
 		self:_weaponSound("MagIn")
-		viewmodel:Kick(Vector3.new(0, 0.03, 0), Vector3.new(-3, 0, 0))
+		viewmodel:Kick(Vector3.new(0, 0.07, 0.02), Vector3.new(-9, 0, 5))
 	end
 	if self.reloadWasEmpty and crossed(previous, t, T.RackEnd) then
 		self:_weaponSound("SlideRack")
-		viewmodel:Kick(Vector3.new(0, 0, 0.04), Vector3.new(2, 0, -2))
+		viewmodel:Kick(Vector3.new(0, 0.02, 0.08), Vector3.new(6, 0, -5))
+	end
+end
+
+-- AR: yank, fling, fetch, slap; rack the charging handle if it was empty.
+function WeaponController:_reloadTwoHand(info, T, previous: number, t: number)
+	local viewmodel = self.viewmodel
+	local axis, center = info.MagAxis, info.MagCenter
+	local toMag = info.HandToMag
+	local yank = axis * 0.55
+	local empty = self.reloadWasEmpty
+
+	-- Left hand offset (item space) and the magazine's.
+	local hand = Vector3.zero
+	local mag: CFrame? = nil
+	local magVisible = true
+	if t < T.ReachEnd then
+		hand = toMag * easeOut(ramp(T.ReachStart, T.ReachEnd, t))
+	elseif t < T.YankEnd then
+		local x = easeOut(ramp(T.ReachEnd, T.YankEnd, t))
+		hand = toMag + yank * x
+		mag = CFrame.new(yank * x)
+	elseif t < T.TossEnd then
+		-- Fling: the mag keeps going, spinning; the hand dips off-screen for a new one.
+		local x = ramp(T.YankEnd, T.TossEnd, t)
+		mag = tumble(center, yank + axis * info.MagDrop * easeIn(x) + Vector3.new(-0.7, 0, 0.2) * x, info.MagSpin * x)
+		magVisible = x < 0.95
+		hand = (toMag + yank):Lerp(info.HandFetch, smoothstep(0, 1, x))
+	elseif t < T.FetchEnd then
+		local x = easeOut(ramp(T.TossEnd, T.FetchEnd, t))
+		hand = info.HandFetch:Lerp(toMag + yank, x)
+		mag = CFrame.new(hand - toMag) -- riding in the hand
+	elseif t < T.MagInEnd then
+		local x = easeIn(ramp(T.MagInStart, T.MagInEnd, t))
+		hand = toMag + yank * (1 - x)
+		mag = CFrame.new(hand - toMag)
+	elseif not empty then
+		hand = toMag * (1 - easeOutBack(ramp(T.ReturnStart, T.ReturnEnd, t)))
+	else
+		local toBolt = info.HandToBolt
+		local travel = self.def.Recoil.BlowbackTravel
+		if t < T.ToBoltEnd then
+			hand = toMag:Lerp(toBolt, smoothstep(T.MagInEnd, T.ToBoltEnd, t))
+		elseif t < T.RackStart then
+			hand = toBolt + Vector3.new(0, 0, travel * 1.4 * easeOut(ramp(T.ToBoltEnd, T.RackStart, t)))
+		elseif t < T.BoltReturnStart then
+			hand = toBolt + Vector3.new(0.05, -0.05, travel * 1.4) -- let go
+		else
+			hand = (toBolt + Vector3.new(0.05, -0.05, travel * 1.4)) * (1 - easeOutBack(ramp(T.BoltReturnStart, T.BoltReturnEnd, t)))
+		end
+	end
+	viewmodel:SetGroupOffset("LeftArm", if hand.Magnitude > 1e-4 then CFrame.new(hand) else nil)
+	viewmodel:SetGroupOffset("Magazine", mag)
+	viewmodel:SetGroupVisible("Magazine", magVisible)
+
+	if crossed(previous, t, T.MagOutStart) then
+		self:_weaponSound("MagOut")
+		viewmodel:Kick(Vector3.new(0, -0.03, 0), Vector3.new(-5, 3, 0))
+	end
+	if crossed(previous, t, T.MagInEnd) then
+		self:_weaponSound("MagIn")
+		viewmodel:Kick(Vector3.new(0, 0.06, 0.02), Vector3.new(-8, 0, -4))
+	end
+	if empty and crossed(previous, t, T.RackEnd) then
+		self:_weaponSound("SlideRack")
+		viewmodel:Kick(Vector3.new(0.02, 0.02, 0.07), Vector3.new(5, -3, 6))
+	end
+end
+
+-- Where the sniper bolt is (item space) for a lift (degrees) and pull (studs).
+local function boltOffset(info, lift: number, pull: number): CFrame
+	local pivot = Vector3.new(info.BoltAxis.X, info.BoltAxis.Y, 0)
+	return CFrame.new(pivot + Vector3.new(0, 0, pull)) * CFrame.Angles(0, 0, math.rad(lift)) * CFrame.new(-pivot)
+end
+
+-- Sniper: the right hand works the bolt.
+function WeaponController:_reloadBoltAction(info, T, previous: number, t: number)
+	local viewmodel = self.viewmodel
+	local lift, pull = 0, 0
+	if t < T.HandToBoltEnd then
+		lift, pull = 0, 0
+	elseif t < T.LiftEnd then
+		lift = info.BoltLift * easeOut(ramp(T.HandToBoltEnd, T.LiftEnd, t))
+	elseif t < T.PullEnd then
+		lift = info.BoltLift
+		pull = info.BoltPull * easeOut(ramp(T.LiftEnd, T.PullEnd, t))
+	elseif t < T.PushStart then
+		lift, pull = info.BoltLift, info.BoltPull
+	elseif t < T.PushEnd then
+		lift = info.BoltLift
+		pull = info.BoltPull * (1 - easeIn(ramp(T.PushStart, T.PushEnd, t)))
+	elseif t < T.LockEnd then
+		lift = info.BoltLift * (1 - easeIn(ramp(T.PushEnd, T.LockEnd, t)))
+	end
+	local bolt = boltOffset(info, lift, pull)
+	viewmodel:SetGroupOffset("Bolt", bolt)
+
+	-- The fist follows the knob (hand space = item space here: the sniper's Grip is
+	-- identity), blending off and back onto the grip.
+	local onKnob = CFrame.new(self.item.Grip * (bolt * info.Knob)) * info.HandOnKnob
+	local weight
+	if t < T.HandToBoltEnd then
+		weight = easeOut(ramp(0, T.HandToBoltEnd, t))
+	elseif t < T.HandBackStart then
+		weight = 1
+	else
+		weight = 1 - easeOutBack(ramp(T.HandBackStart, T.HandBackEnd, t))
+	end
+	viewmodel:SetGroupOffset("RightArm", if math.abs(weight) > 1e-3 then CFrame.identity:Lerp(onKnob, weight) else nil)
+
+	-- The spent round spins out of the port in an arc; the fresh one is hidden in the
+	-- action until the bolt closes on it.
+	if t >= T.EjectStart and t < T.EjectEnd then
+		local x = ramp(T.EjectStart, T.EjectEnd, t)
+		local arc = info.RoundEject * x + Vector3.new(0, -2.4 * x * x, 0)
+		viewmodel:SetGroupOffset("Magazine", tumble(info.RoundCenter, arc, info.RoundSpin * x))
+		viewmodel:SetGroupVisible("Magazine", true)
+	elseif t >= T.EjectEnd and t < T.PushEnd then
+		viewmodel:SetGroupVisible("Magazine", false)
+	else
+		viewmodel:SetGroupOffset("Magazine", nil)
+		viewmodel:SetGroupVisible("Magazine", true)
+	end
+
+	if crossed(previous, t, T.LiftEnd) then
+		self:_weaponSound("MagOut")
+		viewmodel:Kick(Vector3.new(0, 0.02, 0), Vector3.new(3, 0, 3))
+	end
+	if crossed(previous, t, T.PullEnd) then
+		viewmodel:Kick(Vector3.new(0, 0, 0.05), Vector3.new(4, -2, 0))
+	end
+	if crossed(previous, t, T.LockEnd) then
+		self:_weaponSound("SlideRack")
+		viewmodel:Kick(Vector3.new(0, -0.03, -0.03), Vector3.new(-6, 0, -4))
 	end
 end
 
@@ -706,14 +938,32 @@ function WeaponController:_onReplicatedShot(shooter: Player, weaponId: string, o
 	if not def or def.Kind ~= "Gun" then
 		return
 	end
+	local style = def.Bullet
+	local ignore: { Instance } = { shooter.Character :: Instance }
+	if def.Mounted == "Mech" then
+		-- Another player's mech gun: the same flashy tracer, impacts and muzzle flash
+		-- they see, at their Weapon star level (one flash per blast for scatter guns).
+		local mech = MechFX.MechOf(shooter)
+		local stars = MechFX.Stars(mech, "Weapon")
+		style = MechFX.BulletStyle(def.Bullet, stars)
+		if mech then
+			table.insert(ignore, mech)
+		end
+		local now = os.clock()
+		self.lastMechFlash = self.lastMechFlash or {}
+		if now - (self.lastMechFlash[shooter] or 0) > 0.03 then
+			self.lastMechFlash[shooter] = now
+			MechFX.MuzzleFlash(CFrame.lookAt(origin, origin + direction), def.Bullet.Color, stars, if def.Pellets then 1.6 else 0.9)
+		end
+	end
 	self.bullets:Spawn({
 		origin = origin,
 		direction = direction,
 		speed = def.BulletSpeed,
 		range = def.Range,
 		visualStart = origin,
-		style = def.Bullet,
-		ignore = { shooter.Character },
+		style = style,
+		ignore = ignore,
 	})
 
 	local sounds = self.sounds[weaponId]
@@ -857,7 +1107,11 @@ function WeaponController:_update(dt: number)
 	end
 
 	self.blowbackTimer += dt
-	self.viewmodel:SetGroupOffset(def.Recoil.BlowbackGroup, CFrame.new(0, 0, self:_blowback(reloadT)))
+	-- A bolt-action's bolt is worked by hand in the cycle animation, not blown back.
+	local reloadInfo = self.item and self.item.Reload
+	if not (reloadInfo and reloadInfo.Style == "BoltAction") then
+		self.viewmodel:SetGroupOffset(def.Recoil.BlowbackGroup, CFrame.new(0, 0, self:_blowback(reloadT)))
+	end
 
 	if reloadT and reloadT >= 1 then
 		self:_finishReload()

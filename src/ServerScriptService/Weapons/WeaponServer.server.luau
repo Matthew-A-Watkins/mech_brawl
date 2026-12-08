@@ -223,6 +223,12 @@ EquipRemote.OnServerEvent:Connect(function(player: Player, weaponId)
 	state.equipped = weaponId
 	state.equipTime = os.clock()
 	state.reloading = false -- switching cancels a reload, same as on the client
+	-- What everyone sees in their hands (CharacterAnimator). Mech guns aren't held.
+	local character = player.Character
+	if character and def.Mounted ~= "Mech" then
+		character:SetAttribute("Weapon", weaponId)
+		character:SetAttribute("ReloadEnd", 0)
+	end
 end)
 
 ReloadRemote.OnServerEvent:Connect(function(player: Player)
@@ -236,6 +242,9 @@ ReloadRemote.OnServerEvent:Connect(function(player: Player)
 	end
 	state.reloading = true
 	state.reloadStart = os.clock()
+	if player.Character then
+		player.Character:SetAttribute("ReloadEnd", Workspace:GetServerTimeNow() + def.ReloadTime)
+	end
 end)
 
 -- Mech-mounted guns: no ammo / draw / reload; own fire rate, heat and pellet volleys.
@@ -458,9 +467,20 @@ local beamParams = RaycastParams.new()
 beamParams.FilterType = Enum.RaycastFilterType.Exclude
 beamParams.RespectCanCollide = true
 
+-- How locked-on the beam is (0..1, in tenths) for everyone's beam visuals.
+local function setRamp(mech: Model, ramp: number)
+	local shown = math.floor(math.clamp(ramp, 0, 1) * 10 + 0.5) / 10
+	if mech:GetAttribute("BeamRamp") ~= shown then
+		mech:SetAttribute("BeamRamp", shown)
+	end
+end
+
 local function setBeam(mech: Model, on: boolean, endPoint: Vector3?)
 	if mech:GetAttribute("BeamOn") ~= on then
 		mech:SetAttribute("BeamOn", on)
+	end
+	if not on then
+		setRamp(mech, 0)
 	end
 	if endPoint then
 		mech:SetAttribute("BeamEnd", endPoint)
@@ -531,6 +551,9 @@ BeamRemote.OnServerEvent:Connect(function(player: Player, weaponId, origin, dire
 		end
 	end
 	setBeam(mech, true, endPoint)
+	-- (Shown a tick behind the damage ramp: the target's checked below.)
+	local locked = m.beamTarget ~= nil and m.beamSince ~= nil and now - (m.beamTouched or 0) <= 0.35
+	setRamp(mech, if locked then (now - m.beamSince) / def.RampTime else 0)
 	if not valid then
 		m.beamTarget = nil
 		return

@@ -218,6 +218,20 @@ function MechKit.Mounts(loadout)
 end
 
 -- Star multipliers for a mech (see BuildConfig).
+-- Swarm Rockets at a Special star level: { count, interval, splashRadius, splashFraction }.
+-- The lock limit is the count.
+function MechKit.RocketVolley(stars: number?)
+	local R = KitConfig.Rockets
+	local above = math.max(0, math.clamp(stars or 1, 1, KitConfig.Stars.Max) - 1)
+	local count = R.Count + R.CountPerStar * above
+	return {
+		count = count,
+		interval = math.min(R.FireInterval, R.Volley / count),
+		splashRadius = R.SplashRadius + R.SplashRadiusPerStar * above,
+		splashFraction = R.SplashFraction + R.SplashFractionPerStar * above,
+	}
+end
+
 function MechKit.Scale(mech: Instance)
 	return MechKit.BuildConfig(MechKit.Read(mech)).KitScale
 end

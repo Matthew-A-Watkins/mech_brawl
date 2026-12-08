@@ -45,7 +45,7 @@ function Dome.Activate(player: Player, mech: Model, _payload): boolean
 	dome:SetAttribute("Radius", D.Radius)
 	dome.Parent = ctx.DomesFolder
 	Debris:AddItem(dome, D.Duration * power)
-	ctx.Remotes.Effect:FireAllClients("DomeUp", { position = center, radius = D.Radius })
+	ctx.Remotes.Effect:FireAllClients("DomeUp", { position = center, radius = D.Radius, stars = mech:GetAttribute("KitSpecialStars") or 1 })
 	return true
 end
 
