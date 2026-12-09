@@ -52,6 +52,14 @@ MatchConfig.Phases = {
 	CountdownSound = "rbxasset://sounds/electronicpingshort.wav", -- "" = silent
 }
 
+-- Base repair drone: a pilot ON FOOT inside their own base gets a drone that hovers
+-- over their shoulder and heals them (prep and battle). Your mech isn't healed by it.
+MatchConfig.BaseHeal = {
+	Enabled = true,
+	PerSecond = 15, -- Health per second (pilots have 100).
+	Tick = 0.25, -- Server heal step.
+}
+
 -- Studio-only shortcuts for testing (ignored in a live server): F6 = skip to the next
 -- phase, F7 = +500 banked scrap.
 MatchConfig.Dev = {

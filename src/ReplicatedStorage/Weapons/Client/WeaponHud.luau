@@ -12,6 +12,9 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
 
 local WeaponHud = {}
 WeaponHud.__index = WeaponHud
@@ -113,6 +116,7 @@ function WeaponHud.new(config)
 		Size = UDim2.fromOffset(220, 74),
 		BackgroundTransparency = 1,
 	}, gui)
+	Controls.Dock(panel) -- (moves up above the touch buttons on phones / tablets)
 	self.panel = panel
 
 	local function text(name: string, props)

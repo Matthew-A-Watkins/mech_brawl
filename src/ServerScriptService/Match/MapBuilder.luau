@@ -1125,6 +1125,7 @@ function MapBuilder.Build()
 		prompt.ActionText = "Upgrade mech"
 		prompt.ObjectText = "Upgrade Bay"
 		prompt.KeyboardKeyCode = Enum.KeyCode.F
+		prompt.GamepadKeyCode = Enum.KeyCode.DPadUp -- (X is reload on a controller; touch just taps it)
 		prompt.HoldDuration = 0
 		prompt.MaxActivationDistance = 10
 		prompt.RequiresLineOfSight = false

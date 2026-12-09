@@ -19,6 +19,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local MatchFolder = ReplicatedStorage:WaitForChild("Match")
 local MatchConfig = require(MatchFolder:WaitForChild("MatchConfig"))
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
 local Kit = ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Kit")
 local MechKit = require(Kit:WaitForChild("MechKit"))
 local KitConfig = require(Kit:WaitForChild("KitConfig"))
@@ -86,6 +87,8 @@ function ShopWindow.new(deps)
 		BorderSizePixel = 0,
 	}, gui)
 	corner(panel, 10)
+	self.panel = panel
+	Controls.FitToScreen(panel) -- (phones)
 	make("TextLabel", {
 		Text = "UPGRADE BAY",
 		Font = Enum.Font.GothamBlack,
@@ -129,7 +132,7 @@ function ShopWindow.new(deps)
 		Size = UDim2.fromOffset(140, 36),
 	}, panel)
 	corner(close, 6)
-	close.MouseButton1Click:Connect(function()
+	close.Activated:Connect(function()
 		self:SetOpen(false)
 	end)
 
@@ -183,7 +186,7 @@ function ShopWindow.new(deps)
 			Size = UDim2.new(1, -24, 0, 38),
 		}, card)
 		corner(upgrade, 6)
-		upgrade.MouseButton1Click:Connect(function()
+		upgrade.Activated:Connect(function()
 			self.shopRemote:FireServer("Upgrade", category)
 		end)
 		local description = make("TextLabel", {
@@ -212,7 +215,7 @@ function ShopWindow.new(deps)
 				TextWrapped = true,
 			}, card)
 			corner(button, 6)
-			button.MouseButton1Click:Connect(function()
+			button.Activated:Connect(function()
 				self.shopRemote:FireServer("Buy", category, option.Id)
 			end)
 			button.MouseEnter:Connect(function()
@@ -255,7 +258,7 @@ function ShopWindow.new(deps)
 			end
 		end),
 		UserInputService.InputBegan:Connect(function(input, processed)
-			if self.open and (input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.Escape) then
+			if self.open and (input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB) then
 				self:SetOpen(false)
 			end
 			-- Testing (Studio): open the upgrade bay anywhere with the shop key.
@@ -291,6 +294,9 @@ function ShopWindow:SetOpen(open: boolean)
 		self.message.Text = "Upgrades refit your mech where it stands. Its damage stays."
 		self.message.TextColor3 = MUTED
 		self:_refresh()
+		Controls.SelectFirst(self.panel) -- controller: navigate with the D-pad, A buys, B closes
+	else
+		Controls.ClearSelection(self.gui)
 	end
 end
 

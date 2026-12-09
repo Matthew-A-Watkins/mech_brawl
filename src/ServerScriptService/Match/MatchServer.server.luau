@@ -845,7 +845,39 @@ if HOSTED and LobbyBridge then
 	end)
 end
 
+-- Base repair drone: pilots on foot in their own base heal. The pilot's HealDrone
+-- attribute ("Idle" hovering / "Healing" beam on / nil) drives every client's drone.
+local healTimer = 0
+local function baseHeal(step: number, active: boolean)
+	local H = MatchConfig.BaseHeal
+	for _, p in participants do
+		local model = pilotModel(p)
+		local state = nil
+		if active and H and H.Enabled and not p.eliminated and not piloting(p) then
+			local humanoid = pilotHumanoid(p)
+			local root = pilotRoot(p)
+			if humanoid and root and inBase(p, root.Position) then
+				if humanoid.Health < humanoid.MaxHealth then
+					humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + H.PerSecond * step)
+					state = "Healing"
+				else
+					state = "Idle"
+				end
+			end
+		end
+		if model and model:GetAttribute("HealDrone") ~= state then
+			model:SetAttribute("HealDrone", state)
+		end
+	end
+end
+
 RunService.Heartbeat:Connect(function(dt)
+	healTimer += dt
+	local healTick = MatchConfig.BaseHeal and MatchConfig.BaseHeal.Tick or 0.25
+	if healTimer >= healTick then
+		baseHeal(math.min(healTimer, 1), phase == "Prep" or phase == "Battle")
+		healTimer = 0
+	end
 	if now() >= phaseEndsAt then
 		if phase == "Waiting" and not squadReady() then
 			phaseEndsAt = now() + 0.5 -- keep waiting for the squad

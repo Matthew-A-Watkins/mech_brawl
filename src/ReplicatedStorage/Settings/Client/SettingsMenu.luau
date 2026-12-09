@@ -20,6 +20,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 
 local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
 
 local PANEL = Color3.fromRGB(22, 24, 30)
 local CARD = Color3.fromRGB(36, 39, 48)
@@ -32,6 +33,9 @@ local MUTED = Color3.fromRGB(150, 155, 165)
 
 local CAPTURE_ACTION = "Settings_Capture"
 local OPEN_ACTION = "Settings_Open"
+local CLOSE_ACTION = "Settings_Close"
+local SLOT_WIDTH = 104
+local PAD_SLOT = 99 -- (the controller column's slot number)
 local CAPTURE_TIMEOUT = 6
 local ROW_HEIGHT = 38
 local HEADER_HEIGHT = 30
@@ -99,7 +103,7 @@ function SettingsMenu.new(deps)
 		Size = UDim2.fromOffset(36, 36),
 		BackgroundTransparency = 0.25,
 	}, gui)
-	self.gear.MouseButton1Click:Connect(function()
+	self.gear.Activated:Connect(function()
 		self:SetOpen(not self.open)
 	end)
 
@@ -117,12 +121,13 @@ function SettingsMenu.new(deps)
 	local panel = make("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(620, 560),
+		Size = UDim2.fromOffset(740, 560),
 		BackgroundColor3 = PANEL,
 		BorderSizePixel = 0,
 	}, window)
 	corner(panel, 10)
-	make("UISizeConstraint", { MaxSize = Vector2.new(620, 560) }, panel)
+	self.panel = panel
+	Controls.FitToScreen(panel) -- (phones)
 	make("TextLabel", {
 		Text = "SETTINGS  ·  CONTROLS",
 		Font = Enum.Font.GothamBlack,
@@ -134,7 +139,7 @@ function SettingsMenu.new(deps)
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, panel)
 	make("TextLabel", {
-		Text = "Click a key, then press the new one.  Backspace clears it.  Click again to cancel.",
+		Text = "Pick a slot, then press the new key or button.  Backspace clears it.  Pick it again to cancel.",
 		Font = Enum.Font.Gotham,
 		TextSize = 13,
 		TextColor3 = MUTED,
@@ -144,9 +149,21 @@ function SettingsMenu.new(deps)
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, panel)
 
+	for i, title in { "KEYBOARD / MOUSE", "CONTROLLER" } do
+		make("TextLabel", {
+			Text = title,
+			Font = Enum.Font.GothamBlack,
+			TextSize = 11,
+			TextColor3 = MUTED,
+			BackgroundTransparency = 1,
+			AnchorPoint = Vector2.new(1, 0),
+			Position = if i == 1 then UDim2.new(1, -36 - SLOT_WIDTH - 12, 0, 66) else UDim2.new(1, -36, 0, 66),
+			Size = UDim2.fromOffset(if i == 1 then SLOT_WIDTH * 2 + 8 else SLOT_WIDTH, 14),
+		}, panel)
+	end
 	local list = make("ScrollingFrame", {
-		Position = UDim2.fromOffset(16, 72),
-		Size = UDim2.new(1, -32, 1, -136),
+		Position = UDim2.fromOffset(16, 84),
+		Size = UDim2.new(1, -32, 1, -148),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 6,
@@ -190,7 +207,7 @@ function SettingsMenu.new(deps)
 			TextColor3 = TEXT,
 			BackgroundTransparency = 1,
 			Position = UDim2.fromOffset(12, 0),
-			Size = UDim2.new(0.42, 0, 1, 0),
+			Size = UDim2.new(0.36, 0, 1, 0),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 		}, row)
@@ -200,26 +217,40 @@ function SettingsMenu.new(deps)
 			TextSize = 11,
 			TextColor3 = BAD,
 			BackgroundTransparency = 1,
-			Position = UDim2.new(0.42, 4, 0, 0),
-			Size = UDim2.new(0.58, -254, 1, 0),
+			Position = UDim2.new(0.36, 4, 0, 0),
+			Size = UDim2.new(0.64, -(SLOT_WIDTH * 3 + 40), 1, 0),
 			TextXAlignment = Enum.TextXAlignment.Right,
 			TextWrapped = true,
 		}, row)
+		-- Keyboard slots (one or two), then the controller slot in its own column.
 		local slots = {}
 		local count = if action.single then 1 else Keybinds.MAX_KEYS
 		for slot = 1, count do
 			local b = button({
 				Name = "Slot" .. slot,
 				AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.new(1, -8 - (count - slot) * 118, 0.5, 0),
-				Size = UDim2.fromOffset(110, ROW_HEIGHT - 10),
+				Position = UDim2.new(1, -8 - SLOT_WIDTH - 20 - (Keybinds.MAX_KEYS - slot) * (SLOT_WIDTH + 8), 0.5, 0),
+				Size = UDim2.fromOffset(SLOT_WIDTH, ROW_HEIGHT - 10),
 			}, row)
-			b.MouseButton1Click:Connect(function()
+			b.Activated:Connect(function()
 				self:_beginCapture(action, slot, b)
 			end)
 			slots[slot] = b
 		end
-		self.rows[action.id] = { slots = slots, warning = warning, action = action }
+		local pad = button({
+			Name = "Pad",
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -8, 0.5, 0),
+			Size = UDim2.fromOffset(SLOT_WIDTH, ROW_HEIGHT - 10),
+			AutoButtonColor = action.padFixed == nil,
+			Selectable = action.padFixed == nil,
+		}, row)
+		if not action.padFixed then
+			pad.Activated:Connect(function()
+				self:_beginCapture(action, PAD_SLOT, pad)
+			end)
+		end
+		self.rows[action.id] = { slots = slots, pad = pad, warning = warning, action = action }
 	end
 
 	local reset = button({
@@ -228,7 +259,7 @@ function SettingsMenu.new(deps)
 		Position = UDim2.new(0, 24, 1, -16),
 		Size = UDim2.fromOffset(190, 36),
 	}, panel)
-	reset.MouseButton1Click:Connect(function()
+	reset.Activated:Connect(function()
 		self:_endCapture()
 		Keybinds.ResetAll()
 	end)
@@ -238,7 +269,7 @@ function SettingsMenu.new(deps)
 		Position = UDim2.new(1, -24, 1, -16),
 		Size = UDim2.fromOffset(140, 36),
 	}, panel)
-	self.closeButton.MouseButton1Click:Connect(function()
+	self.closeButton.Activated:Connect(function()
 		self:SetOpen(false)
 	end)
 
@@ -246,27 +277,21 @@ function SettingsMenu.new(deps)
 
 	table.insert(self._connections, Keybinds.Changed:Connect(function()
 		self:_refresh()
-		self:_bindOpenKey()
 	end))
 	self:_bindOpenKey()
 	self:_refresh()
 	return self
 end
 
--- The open key goes through ContextActionService (low priority, passes through), so
--- typing in chat doesn't toggle it.
+-- The open key / controller button go through Controls (passes the input on), so typing
+-- in chat doesn't toggle it. Touch players use the gear button.
 function SettingsMenu:_bindOpenKey()
-	ContextActionService:UnbindAction(OPEN_ACTION)
-	local keys = Keybinds.Bindable(Keybinds.Own.Settings)
-	if #keys == 0 then
-		return
-	end
-	ContextActionService:BindAction(OPEN_ACTION, function(_, state)
+	Controls.Bind(OPEN_ACTION, { "Settings" }, Enum.ContextActionPriority.Low.Value, function(_, state)
 		if state == Enum.UserInputState.Begin and not self.capture then
 			self:SetOpen(not self.open)
 		end
 		return Enum.ContextActionResult.Pass
-	end, false, table.unpack(keys))
+	end)
 end
 
 function SettingsMenu:IsOpen(): boolean
@@ -288,9 +313,21 @@ function SettingsMenu:SetOpen(open: boolean)
 		self.mouseIconWas = UserInputService.MouseIconEnabled
 		UserInputService.MouseIconEnabled = true
 		self:_refresh()
-	elseif self.mouseIconWas ~= nil then
-		UserInputService.MouseIconEnabled = self.mouseIconWas
-		self.mouseIconWas = nil
+		-- Controller: D-pad / stick moves between slots, A picks one, B closes.
+		Controls.SelectFirst(self.panel)
+		ContextActionService:BindActionAtPriority(CLOSE_ACTION, function(_, state)
+			if state == Enum.UserInputState.Begin and not self.capture then
+				self:SetOpen(false)
+			end
+			return Enum.ContextActionResult.Sink
+		end, false, Enum.ContextActionPriority.High.Value + 2000, Enum.KeyCode.ButtonB)
+	else
+		ContextActionService:UnbindAction(CLOSE_ACTION)
+		Controls.ClearSelection(self.gui)
+		if self.mouseIconWas ~= nil then
+			UserInputService.MouseIconEnabled = self.mouseIconWas
+			self.mouseIconWas = nil
+		end
 	end
 end
 
@@ -303,6 +340,11 @@ function SettingsMenu:_refresh()
 			b.TextColor3 = if capturing then PANEL else TEXT
 			b.BackgroundColor3 = if capturing then WAITING else BUTTON
 		end
+		local action = row.action
+		local padCapturing = self.capture and self.capture.id == id and self.capture.slot == PAD_SLOT
+		row.pad.Text = if padCapturing then "press a button…" elseif action.padFixed then action.padFixed else Keybinds.KeyName(Keybinds.GetPad(id)[1])
+		row.pad.TextColor3 = if padCapturing then PANEL elseif action.padFixed then MUTED else TEXT
+		row.pad.BackgroundColor3 = if padCapturing then WAITING else BUTTON
 		local conflicts = Keybinds.Conflicts(id)
 		row.warning.Text = if #conflicts > 0 then "also: " .. table.concat(conflicts, ", ") else ""
 		for _, b in row.slots do
@@ -330,8 +372,11 @@ function SettingsMenu:_beginCapture(action, slot: number, b: TextButton)
 
 	-- Highest priority and sink everything: the key you press only rebinds, it doesn't
 	-- also jump / fire / open the menu.
+	local padSlot = slot == PAD_SLOT
 	local inputs = { Enum.UserInputType.Keyboard }
-	if action.mouse then
+	if padSlot then
+		table.insert(inputs, Enum.UserInputType.Gamepad1)
+	elseif action.mouse then
 		table.insert(inputs, Enum.UserInputType.MouseButton1)
 		table.insert(inputs, Enum.UserInputType.MouseButton2)
 		table.insert(inputs, Enum.UserInputType.MouseButton3)
@@ -348,6 +393,16 @@ function SettingsMenu:_beginCapture(action, slot: number, b: TextButton)
 			local capture = self.capture
 			if not capture or capture.token ~= token then
 				return Enum.ContextActionResult.Pass
+			end
+			if padSlot then
+				if input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.Delete then
+					self:_endCapture()
+					Keybinds.Set(action.id, slot, nil, "Pad")
+				elseif Keybinds.IsPadKey(input.KeyCode) then
+					self:_endCapture()
+					Keybinds.Set(action.id, slot, input.KeyCode, "Pad")
+				end
+				return Enum.ContextActionResult.Sink -- (sticks and keys: keep waiting)
 			end
 			if input.UserInputType == Enum.UserInputType.Keyboard then
 				if input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.Delete then
@@ -384,7 +439,7 @@ end
 
 function SettingsMenu:Destroy()
 	self:SetOpen(false)
-	ContextActionService:UnbindAction(OPEN_ACTION)
+	Controls.Unbind(OPEN_ACTION)
 	for _, connection in self._connections do
 		connection:Disconnect()
 	end

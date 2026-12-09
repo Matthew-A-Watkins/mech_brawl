@@ -16,6 +16,8 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
+
 local Spring = require(ReplicatedStorage:WaitForChild("Viewmodel"):WaitForChild("Spring"))
 
 local BIND_NAME = "MechCamera"
@@ -142,10 +144,15 @@ function MechCamera:_update(dt: number)
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default -- a menu is open
 	else
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		-- Mouse look.
-		local delta = UserInputService:GetMouseDelta()
-		self.yaw -= delta.X * C.Sensitivity
-		self.pitch = math.clamp(self.pitch - delta.Y * C.Sensitivity, math.rad(C.MinPitch), math.rad(C.MaxPitch))
+		-- Mouse look, plus touch drags (like a mouse, a bit faster) and the right stick
+		-- (a turn rate, eased so small nudges aim finely).
+		local delta = UserInputService:GetMouseDelta() + Controls.ConsumeLook() * (C.TouchSensitivity or 1.6)
+		local stick = Controls.PadLook()
+		local rate = math.rad(C.PadLookSpeed or 260) * dt
+		local yawStep = delta.X * C.Sensitivity + math.sign(stick.X) * stick.X * stick.X * rate
+		local pitchStep = delta.Y * C.Sensitivity - math.sign(stick.Y) * stick.Y * stick.Y * rate * 0.75
+		self.yaw -= yawStep
+		self.pitch = math.clamp(self.pitch - pitchStep, math.rad(C.MinPitch), math.rad(C.MaxPitch))
 	end
 
 	-- Follow the mech.

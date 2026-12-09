@@ -15,6 +15,7 @@
 ]]
 
 local HttpService = game:GetService("HttpService")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -24,6 +25,8 @@ local Workspace = game:GetService("Workspace")
 
 local LobbyFolder = ReplicatedStorage:WaitForChild("Lobby")
 local LobbyConfig = require(LobbyFolder:WaitForChild("LobbyConfig"))
+local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
 
 local PANEL = Color3.fromRGB(22, 24, 30)
 local CARD = Color3.fromRGB(40, 43, 52)
@@ -87,6 +90,20 @@ function LobbyHud.new()
 	}, gui)
 	corner(panel, 10)
 	self.panel = panel
+	Controls.FitToScreen(panel, 70) -- (phones)
+	-- Controller: the Cursor button jumps into the panel (and back out).
+	Controls.Bind("Lobby_Cursor", { "Cursor" }, Enum.ContextActionPriority.Medium.Value, function(_, state, input)
+		if state ~= Enum.UserInputState.Begin or not (input and Keybinds.IsPadKey(input.KeyCode)) then
+			return Enum.ContextActionResult.Pass
+		end
+		local selected = GuiService.SelectedObject
+		if selected and selected:IsDescendantOf(panel) then
+			Controls.ClearSelection(panel)
+		elseif panel.Visible then
+			Controls.SelectFirst(panel)
+		end
+		return Enum.ContextActionResult.Sink
+	end)
 	self.panelTitle = make("TextLabel", {
 		Font = Enum.Font.GothamBlack,
 		TextSize = 20,
@@ -136,7 +153,7 @@ function LobbyHud.new()
 		}, row)
 		corner(kick, 5)
 		local entry = { frame = row, name = name, kick = kick, userId = nil }
-		kick.MouseButton1Click:Connect(function()
+		kick.Activated:Connect(function()
 			if entry.userId then
 				self.squadRemote:FireServer("Kick", entry.userId)
 			end
@@ -155,7 +172,7 @@ function LobbyHud.new()
 			Text = label,
 		}, panel)
 		corner(button, 6)
-		button.MouseButton1Click:Connect(function()
+		button.Activated:Connect(function()
 			local pad = self.myPad
 			if pad then
 				self.squadRemote:FireServer(action, not pad:GetAttribute(action == "Lock" and "Locked" or "FillAI"))
@@ -177,7 +194,7 @@ function LobbyHud.new()
 		Text = "START",
 	}, panel)
 	corner(self.startButton, 8)
-	self.startButton.MouseButton1Click:Connect(function()
+	self.startButton.Activated:Connect(function()
 		local pad = self.myPad
 		if pad then
 			self.squadRemote:FireServer(if (pad:GetAttribute("CountdownEndsAt") or 0) > 0 then "Cancel" else "Start")
@@ -387,6 +404,10 @@ function LobbyHud:_update()
 	-- Your squad panel.
 	local pad = self.myPad
 	self.panel.Visible = pad ~= nil
+	-- Touch: top right, out of the way of the on-screen buttons.
+	local touch = Controls.Device == "Touch"
+	self.panel.AnchorPoint = if touch then Vector2.new(1, 0) else Vector2.new(1, 1)
+	self.panel.Position = if touch then UDim2.new(1, -12, 0, 52) else UDim2.new(1, -24, 1, -24)
 	local cursorHeld = UserInputService:IsKeyDown(LobbyConfig.CursorKey) and pad ~= nil
 	self.cursor.Modal = cursorHeld
 	if cursorHeld then
@@ -400,9 +421,12 @@ function LobbyHud:_update()
 	local hostId = pad:GetAttribute("Host") or 0
 	local isHost = hostId == player.UserId
 	self.panelTitle.Text = string.format("SQUAD %d%s", pad:GetAttribute("Index") or 0, if isHost then "  ·  YOU'RE HOST" else "")
-	self.panelHint.Text = if isHost
-		then string.format("Hold [%s] for the cursor", LobbyConfig.CursorKey.Name)
-		else "Waiting for the host to start"
+	local device = Controls.Device
+	self.panelHint.Text = if not isHost
+		then "Waiting for the host to start"
+		elseif device == "Touch" then "Tap the buttons below"
+		elseif device == "Gamepad" then string.format("Press [%s] to use this panel", Keybinds.PadLabel("Cursor"))
+		else string.format("Hold [%s] for the cursor", Keybinds.Label("Cursor"))
 	for i, row in self.rows do
 		local member = list[i]
 		row.frame.Visible = member ~= nil

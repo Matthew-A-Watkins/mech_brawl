@@ -27,7 +27,6 @@
 	  .hud, .bullets, .remotes, :NextShotId(), :ReportHit(shotId, result), :PlaySound(weaponId, name)
 ]]
 
-local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -39,7 +38,7 @@ local Workspace = game:GetService("Workspace")
 local BulletRenderer = require(script.Parent.BulletRenderer)
 local DamageNumbers = require(script.Parent.DamageNumbers)
 local MechFX = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Client"):WaitForChild("MechFX"))
-local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
 local WeaponHud = require(script.Parent.WeaponHud)
 
 local ACTION_SLOT = "Weapon_Slot"
@@ -278,72 +277,69 @@ function WeaponController:_weaponSound(name: string)
 	end
 end
 
--- Slot and reload keys (bound again whenever they're changed in the settings menu).
-function WeaponController:_bindKeys()
-	local K = self.config.Keys
-	ContextActionService:UnbindAction(ACTION_SLOT)
-	ContextActionService:UnbindAction(ACTION_RELOAD)
-	local slots = Keybinds.Bindable(K.Slots)
-	if #slots > 0 then
-		ContextActionService:BindActionAtPriority(ACTION_SLOT, function(_, state, input)
-			if state == Enum.UserInputState.Begin then
-				local slot = table.find(K.Slots, input.KeyCode)
-				if slot then
-					self:EquipSlot(slot)
-				end
-			end
-			return Enum.ContextActionResult.Sink
-		end, false, Enum.ContextActionPriority.High.Value, table.unpack(slots))
+-- Piloting a mech? (Then R / X belong to the mech: reload passes them on.)
+local function piloting(character: Model?): boolean
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local seat = humanoid and humanoid.SeatPart
+	return seat ~= nil and seat:GetAttribute("MechSeat") == true
+end
+
+local SLOT_IDS = { "Slot1", "Slot2", "Slot3", "Slot4", "NextWeapon", "PrevWeapon" }
+
+-- Step through the loadout (controller D-pad / the touch swap button).
+function WeaponController:CycleSlot(step: number)
+	local count = #self.config.Loadout
+	if count == 0 then
+		return
 	end
-	local reload = Keybinds.Bindable({ K.Reload })
-	if #reload > 0 then
-		ContextActionService:BindActionAtPriority(ACTION_RELOAD, function(_, state)
-			if state == Enum.UserInputState.Begin then
-				self:Reload()
-			end
-			return Enum.ContextActionResult.Sink
-		end, false, Enum.ContextActionPriority.High.Value, table.unpack(reload))
-	end
+	local slot = self.lastSlot or self.config.DefaultSlot or 1
+	slot = ((slot - 1 + step) % count) + 1
+	self:EquipSlot(slot)
 end
 
 function WeaponController:_bindInput()
-	local K = self.config.Keys
-	self:_bindKeys()
-	table.insert(self._connections, Keybinds.Changed:Connect(function()
-		self:_bindKeys()
-	end))
+	-- Keys, controller buttons and touch buttons all come through Controls (which also
+	-- re-binds them when they're changed in the settings menu).
+	Controls.Bind(ACTION_SLOT, SLOT_IDS, Enum.ContextActionPriority.High.Value, function(id, state)
+		if piloting(self.character) then
+			return Enum.ContextActionResult.Pass
+		end
+		if state == Enum.UserInputState.Begin then
+			if id == "NextWeapon" then
+				self:CycleSlot(1)
+			elseif id == "PrevWeapon" then
+				self:CycleSlot(-1)
+			else
+				self:EquipSlot(tonumber(string.sub(id, 5)) :: number)
+			end
+		end
+		return Enum.ContextActionResult.Sink
+	end)
+	Controls.Bind(ACTION_RELOAD, { "Reload" }, Enum.ContextActionPriority.High.Value, function(_, state)
+		if piloting(self.character) then
+			return Enum.ContextActionResult.Pass
+		end
+		if state == Enum.UserInputState.Begin then
+			self:Reload()
+		end
+		return Enum.ContextActionResult.Sink
+	end)
 
 	table.insert(
 		self._connections,
-		UserInputService.InputBegan:Connect(function(input, gameProcessed)
-			if not gameProcessed and Keybinds.Matches(input, K.Fire) then
-				self.triggerHeld = true
+		Controls.Listen("Fire", function(began)
+			self.triggerHeld = began
+			if began then
 				self:_primary(false)
 			end
 		end)
 	)
 	table.insert(
 		self._connections,
-		UserInputService.InputEnded:Connect(function(input)
-			if Keybinds.Matches(input, K.Fire) then
-				self.triggerHeld = false
-			end
-		end)
-	)
-	table.insert(
-		self._connections,
-		UserInputService.InputBegan:Connect(function(input, gameProcessed)
-			if not gameProcessed and Keybinds.Matches(input, K.Aim) then
-				self.aimHeld = true
+		Controls.Listen("Aim", function(began)
+			self.aimHeld = began
+			if began then
 				self.aimToggled = not self.aimToggled
-			end
-		end)
-	)
-	table.insert(
-		self._connections,
-		UserInputService.InputEnded:Connect(function(input)
-			if Keybinds.Matches(input, K.Aim) then
-				self.aimHeld = false
 			end
 		end)
 	)
@@ -1140,8 +1136,8 @@ end
 function WeaponController:Destroy()
 	self:Detach()
 	RunService:UnbindFromRenderStep(BIND_NAME)
-	ContextActionService:UnbindAction(ACTION_SLOT)
-	ContextActionService:UnbindAction(ACTION_RELOAD)
+	Controls.Unbind(ACTION_SLOT)
+	Controls.Unbind(ACTION_RELOAD)
 	for _, connection in self._connections do
 		connection:Disconnect()
 	end

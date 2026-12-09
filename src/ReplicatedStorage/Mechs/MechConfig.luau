@@ -235,6 +235,8 @@ Config.MechCamera = {
 	MinPitch = -55,
 	MaxPitch = 65,
 	Sensitivity = 0.0045, -- Radians per pixel of mouse movement.
+	TouchSensitivity = 1.6, -- Touch drags turn this much faster than the mouse.
+	PadLookSpeed = 260, -- Right stick held all the way: degrees per second (yaw; pitch 75%).
 	FollowSharpness = 20, -- How tightly the camera follows the mech (higher = tighter).
 	CollisionRadius = 1.2,
 	TransitionTime = 0.7, -- Blend in/out of the mech camera.

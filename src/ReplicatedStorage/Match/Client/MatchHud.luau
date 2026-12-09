@@ -29,6 +29,7 @@ local Workspace = game:GetService("Workspace")
 local MatchFolder = ReplicatedStorage:WaitForChild("Match")
 local MatchConfig = require(MatchFolder:WaitForChild("MatchConfig"))
 local IN_LOBBY_PLACE = require(ReplicatedStorage:WaitForChild("PlaceRole")) == "Lobby"
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
 
 local MatchHud = {}
 MatchHud.__index = MatchHud
@@ -159,6 +160,7 @@ function MatchHud.new()
 	vote.Size = UDim2.fromOffset(440, 90)
 	vote.Visible = false
 	vote.Parent = gui
+	Controls.FitToScreen(vote)
 	self.voteFrame = vote
 	self.voteModal = Instance.new("TextButton")
 	self.voteModal.Modal = true
@@ -180,7 +182,7 @@ function MatchHud.new()
 		c.CornerRadius = UDim.new(0, 8)
 		c.Parent = button
 		button.Parent = vote
-		button.MouseButton1Click:Connect(function()
+		button.Activated:Connect(function()
 			self.voted = choice
 			self.voteRemote:FireServer(choice)
 		end)
@@ -587,6 +589,13 @@ function MatchHud:_update()
 	local canVote = phase == "Ended" and MatchFolder:GetAttribute("CanVote") == true
 	self.voteFrame.Visible = canVote
 	self.voteModal.Modal = canVote
+	-- Controller: put the selection on PLAY AGAIN when the vote appears.
+	if canVote and not self.voteShown then
+		task.defer(Controls.SelectFirst, self.voteFrame)
+	elseif not canVote and self.voteShown then
+		Controls.ClearSelection(self.voteFrame)
+	end
+	self.voteShown = canVote
 	if canVote then
 		self.voteStatus.Text = string.format(
 			"%d / %d want to play again%s",

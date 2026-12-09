@@ -20,11 +20,11 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local MechKit = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Kit"):WaitForChild("MechKit"))
-local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
 
 -- "[E]" style hint for an action's current key (settings menu binds).
 local function hint(id: string): string
-	return "[" .. Keybinds.Label(id) .. "]"
+	return Controls.Hint(id) -- "[E] " (keyboard), "[Y] " (controller), "" (touch)
 end
 
 local MechHud = {}
@@ -137,6 +137,7 @@ function MechHud.new(config)
 		Size = UDim2.fromOffset(220, 52),
 		BackgroundTransparency = 1,
 	}, gui)
+	Controls.Dock(gun) -- (moves up above the touch buttons on phones / tablets)
 	self.heatLabel = label({
 		Text = "HEAT",
 		TextSize = 13,
@@ -161,6 +162,7 @@ function MechHud.new(config)
 		Size = UDim2.fromOffset(220, 92),
 		BackgroundTransparency = 1,
 	}, gui)
+	Controls.Dock(kit) -- (moves up above the touch buttons on phones / tablets)
 	self.specialLabel = label({
 		Text = "",
 		TextSize = 14,
@@ -198,6 +200,15 @@ function MechHud.new(config)
 		TextXAlignment = Enum.TextXAlignment.Right,
 		TextTransparency = 0.3,
 	}, gui)
+	Controls.Dock(self.ejectHint)
+	-- Key hints follow the device you're using and your binds.
+	local function redrawHints()
+		if self.lastKit then
+			self:SetKit(self.lastKit[1], self.lastKit[2])
+		end
+	end
+	Controls.DeviceChanged:Connect(redrawHints)
+	require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds")).Changed:Connect(redrawHints)
 	self.ejectBack, self.ejectFill = bar(gui, UDim2.new(0.5, -90, 1, -90), UDim2.fromOffset(180, 6), JETS)
 	self.ejectBack.Visible = false
 
@@ -243,6 +254,7 @@ end
 
 -- Labels for this mech's kit.
 function MechHud:SetKit(loadout, mounts)
+	self.lastKit = { loadout, mounts } -- (redrawn when the device or binds change)
 	self.loadout = loadout
 	self.mounts = mounts
 	local option = MechKit.Option("Special", loadout.Special)
@@ -256,7 +268,9 @@ function MechHud:SetKit(loadout, mounts)
 	local hasHeat = mounts.Primary == "MechMinigun" or mounts.Primary == "MechBeam"
 	self.heatLabel.Visible = hasHeat
 	self.heatBack.Visible = hasHeat
-	self.punchLabel.Text = if mounts.Punch then hint("Punch") .. " PUNCH" else hint("Parry") .. " PARRY"
+	self.punchLabel.Text = if mounts.Punch then hint("Punch") .. "PUNCH" else hint("Parry") .. "PARRY"
+	local useKey = Controls.Label("Use")
+	self.ejectHint.Text = if useKey == "" then "HOLD EJECT TO LEAVE" else "HOLD " .. useKey .. " — EJECT"
 end
 
 --[[
@@ -274,7 +288,7 @@ function MechHud:UpdateKit(info)
 		self.specialFill.Size = UDim2.fromScale(math.clamp(info.specialReady, 0, 1), 1)
 		self.specialFill.BackgroundColor3 = if ready then DASH else Color3.fromRGB(120, 120, 130)
 		self.specialLabel.Text = if ready
-			then string.format("%s %s", hint("Special"), string.upper(self.specialName))
+			then hint("Special") .. string.upper(self.specialName)
 			else string.format("%s  %.1fs", string.upper(self.specialName), info.specialRemaining)
 		self.specialLabel.TextTransparency = if ready then 0 else 0.35
 	end
@@ -286,11 +300,11 @@ function MechHud:UpdateKit(info)
 		if gun.def.Heat then
 			self.rightFill.Size = UDim2.fromScale(math.clamp(gun.heat, 0, 1), 1)
 			self.rightFill.BackgroundColor3 = if gun.overheated then HEAT_HOT else HEAT_COOL
-			self.rightLabel.Text = if gun.overheated then "OVERHEATED" else hint("Aim") .. " " .. gun.def.DisplayName
+			self.rightLabel.Text = if gun.overheated then "OVERHEATED" else hint("Aim") .. gun.def.DisplayName
 		else
 			self.rightFill.Size = UDim2.fromScale(gun:GetReady(), 1)
 			self.rightFill.BackgroundColor3 = HEAT_COOL
-			self.rightLabel.Text = hint("Aim") .. " " .. gun.def.DisplayName
+			self.rightLabel.Text = hint("Aim") .. gun.def.DisplayName
 		end
 	elseif right == "Barrier" then
 		local mech = info.primary and info.primary.mech
@@ -302,11 +316,11 @@ function MechHud:UpdateKit(info)
 		self.rightLabel.Text = if locked
 			then "BARRIER BROKEN"
 			elseif mech and mech:GetAttribute("BarrierUp") then "BARRIER UP"
-			else hint("Aim") .. " BARRIER"
+			else hint("Aim") .. "BARRIER"
 	elseif right == "Parry" and info.sword then
 		self.rightFill.Size = UDim2.fromScale(info.sword:GetReady(), 1)
 		self.rightFill.BackgroundColor3 = BLADE_COLOR
-		self.rightLabel.Text = hint("Aim") .. " PARRY"
+		self.rightLabel.Text = hint("Aim") .. "PARRY"
 	end
 	if mounts.ParryKeys and info.sword then
 		self.punchLabel.TextTransparency = if info.sword:GetReady() >= 1 then 0 else 0.65

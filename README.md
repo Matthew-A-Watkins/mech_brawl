@@ -152,7 +152,35 @@ Open the matching place file in Studio and connect with the Rojo plugin.
 | P (or the ⚙ at the top right) | Settings: rebind any control |
 | F3 | Debug HUD |
 
-These are the defaults. **Every control can be rebound in the settings menu** (`ReplicatedStorage/Settings`):
+**Controller** (defaults):
+
+| Button | Action |
+|---|---|
+| Left stick | Move; click it (LS) to sprint (stays on until you stop) |
+| Right stick | Look (on foot and in the mech) |
+| A | Jump / jets |
+| B | Crouch; slide if fast enough. Closes menus |
+| RB | Dash |
+| RT / LT | Fire / aim (in a mech: left- and right-hand weapons) |
+| X | Reload on foot; punch (or parry) in a mech |
+| Y | Board your mech; hold to eject |
+| LB | Mech special |
+| D-pad left / right | Previous / next weapon |
+| D-pad up | Use the upgrade terminal |
+| D-pad down | Lobby: jump into your squad panel |
+| Back | Settings |
+
+In menus (settings, upgrade bay, play-again vote, squad panel) the D-pad moves the selection, A presses and B closes.
+
+**Phones and tablets:** the movement system turns off Roblox's default touch controls (they'd fight it), so `Settings/Client/TouchControls` draws its own while the last input was touch:
+- **Left half:** a floating joystick (put your thumb down anywhere and drag; push it all the way to sprint).
+- **Right side:** FIRE, AIM, JUMP, CROUCH, DASH, RELOAD and SWAP on foot. In a mech the buttons change to FIRE, ALT, JETS, CROUCH, DASH, SPECIAL, PUNCH and EJECT (hold). BOARD only shows next to a mech you can board. In the lobby you just get JUMP, CROUCH and DASH.
+- **Look:** drag anywhere else on the screen.
+- **Menus:** tap; the ⚙ at the top right opens settings. Windows shrink to fit small screens, and HUD panels at the bottom right move up above the buttons.
+
+Every device goes through one input layer, `Settings/Controls`: game code asks for actions (`"Jump"`, `"Fire"`, `"Special"`), never for keys, so keys, controller buttons and touch buttons all drive the same code.
+
+These are the defaults. **Every control can be rebound in the settings menu** (`ReplicatedStorage/Settings`), keyboard/mouse and controller separately:
 - Click a key slot, then press the new key. Fire and Aim also take a mouse button. Backspace clears a slot; clicking it again (or waiting 6 seconds) cancels. Most actions take two keys.
 - A key used by two actions that are live at the same time shows in red (R as reload on foot and as the special in a mech is fine: they're never live together).
 - **Reset to defaults** puts everything back.
@@ -385,6 +413,7 @@ Tuning is in `LobbyConfig`: pad count and radius, squad size, countdown, fill-AI
 **The map** is regenerated every match (it clears `Workspace.Terrain` when it does).
 - **Bases:** four on the diagonals, each a bowl ringed by mountains too tall to jet over, with one opening facing the city (like a cornucopia).
 - **Base forcefields:** until the battle starts, each base sits under a forcefield dome. You can walk through it and shoot out of it, but every shot, rocket, laser, beam, EMP or melee hit coming in from outside is blocked, on screen and on the server. The domes drop when the battle starts.
+- **Base repair drone** (`MatchConfig.BaseHeal`): while you're on foot inside your own base (prep and battle), a little cream-and-green drone flies out to hover over your shoulder and heals you at 15 health a second, with a pulsing green beam into your chest. "✚ REPAIRING" shows under your crosshair while it works. It only heals the pilot, not the mech, and leaves when you walk out or board. Everyone sees everyone's drones (the server sets the pilot's `HealDrone` attribute; `Match/Client/HealDrones` draws them).
 - **The city:** a 5 × 4 grid of big blocks, about 860 × 620 studs, mostly commercial. It has 40-stud asphalt streets for mechs, and blocks are split by 12-stud alleys that only pilots fit through.
   - **Commercial buildings:** up to 5 storeys, with storefront windows and shop fascias at street level, signs, and billboards on some roofs.
   - **Street furniture:** dead traffic lights at intersections and bus shelters.

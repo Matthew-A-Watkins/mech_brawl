@@ -19,6 +19,7 @@ local UserInputService = game:GetService("UserInputService")
 local Mechs = ReplicatedStorage:WaitForChild("Mechs")
 local MechKit = require(Mechs:WaitForChild("Kit"):WaitForChild("MechKit"))
 local KitConfig = require(Mechs.Kit:WaitForChild("KitConfig"))
+local Controls = require(game:GetService("ReplicatedStorage"):WaitForChild("Settings"):WaitForChild("Controls"))
 
 local ACTION = "Mech_KitWindow"
 
@@ -88,6 +89,8 @@ function LoadoutWindow.new(deps)
 		BorderSizePixel = 0,
 	}, gui)
 	corner(panel, 10)
+	self.panel = panel
+	Controls.FitToScreen(panel) -- (phones)
 	make("TextLabel", {
 		Text = "MECH KIT  ·  TEST",
 		Font = Enum.Font.GothamBlack,
@@ -141,7 +144,7 @@ function LoadoutWindow.new(deps)
 				Size = UDim2.new(1, 0, 0, 38),
 			}, column)
 			corner(button, 6)
-			button.MouseButton1Click:Connect(function()
+			button.Activated:Connect(function()
 				self.pending[category] = option.Id
 				self:_refresh()
 				self:_describe(category, option)
@@ -186,7 +189,7 @@ function LoadoutWindow.new(deps)
 		Size = UDim2.fromOffset(168, 50),
 	}, panel)
 	corner(apply, 6)
-	apply.MouseButton1Click:Connect(function()
+	apply.Activated:Connect(function()
 		self.remote:FireServer(self.pending)
 		self:SetOpen(false)
 	end)
@@ -203,7 +206,7 @@ function LoadoutWindow.new(deps)
 		Size = UDim2.fromOffset(168, 50),
 	}, panel)
 	corner(close, 6)
-	close.MouseButton1Click:Connect(function()
+	close.Activated:Connect(function()
 		self:SetOpen(false)
 	end)
 
@@ -255,6 +258,11 @@ function LoadoutWindow:SetOpen(open: boolean)
 	end
 	self.gui.Enabled = open
 	self.camera:SetMouseFree(open)
+	if open then
+		Controls.SelectFirst(self.panel)
+	else
+		Controls.ClearSelection(self.gui)
+	end
 	UserInputService.MouseIconEnabled = true
 end
 

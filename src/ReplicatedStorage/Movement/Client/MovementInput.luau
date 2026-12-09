@@ -11,15 +11,15 @@
 	  edge-triggered and consumed by Poll().
 ]]
 
-local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
-local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
+local Controls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Controls"))
 
-local ACTION_PREFIX = "Movement_"
+local ACTION = "Movement"
+local MOVE_IDS = { "Forward", "Backward", "Left", "Right", "Jump", "Sprint", "Crouch", "Dash" }
 local PRIORITY = Enum.ContextActionPriority.High.Value + 100
 
 local MovementInput = {}
@@ -32,11 +32,14 @@ function MovementInput.new(config)
 	self._controls = nil
 	self._connections = {}
 
-	self:_bindKeys()
-	-- Rebound in the settings menu: config.Keys was edited in place; bind again.
-	table.insert(self._connections, Keybinds.Changed:Connect(function()
-		self:_bindKeys()
-	end))
+	-- Every movement key and controller button (and the touch buttons) through Controls;
+	-- sunk so default jump / shift-lock never see them. Rebinding is handled there.
+	Controls.Bind(ACTION, MOVE_IDS, PRIORITY, function(id, state)
+		if state == Enum.UserInputState.Begin and self._edges[id] ~= nil then
+			self._edges[id] = true
+		end
+		return Enum.ContextActionResult.Sink
+	end)
 
 	table.insert(
 		self._connections,
@@ -47,22 +50,6 @@ function MovementInput.new(config)
 
 	self:_disableDefaultControls()
 	return self
-end
-
-function MovementInput:_bindKeys()
-	local sink = Enum.ContextActionResult.Sink
-	for actionName, keys in self.config.Keys do
-		ContextActionService:UnbindAction(ACTION_PREFIX .. actionName)
-		local bindable = Keybinds.Bindable(keys)
-		if #bindable > 0 then
-			ContextActionService:BindActionAtPriority(ACTION_PREFIX .. actionName, function(_, state)
-				if state == Enum.UserInputState.Begin and self._edges[actionName] ~= nil then
-					self._edges[actionName] = true
-				end
-				return sink
-			end, false, PRIORITY, table.unpack(bindable))
-		end
-	end
 end
 
 function MovementInput:_disableDefaultControls()
@@ -99,26 +86,17 @@ function MovementInput:ClearEdges()
 	end
 end
 
-local function anyDown(keys): boolean
-	for _, key in keys do
-		if UserInputService:IsKeyDown(key) then
-			return true
-		end
-	end
-	return false
-end
-
 function MovementInput:Poll()
-	local K = self.config.Keys
 	local typing = UserInputService:GetFocusedTextBox() ~= nil
+	local held = Controls.IsHeld -- keys, controller buttons and touch buttons
 
-	local function held(keys)
-		return not typing and anyDown(keys)
-	end
-
-	local forward = (if held(K.Forward) then 1 else 0) - (if held(K.Backward) then 1 else 0)
-	local right = (if held(K.Right) then 1 else 0) - (if held(K.Left) then 1 else 0)
+	-- Keys are digital; the left stick / touch joystick add an analog move on top.
+	local forward = (if held("Forward") then 1 else 0) - (if held("Backward") then 1 else 0)
+	local right = (if held("Right") then 1 else 0) - (if held("Left") then 1 else 0)
 	local rawMove = Vector2.new(right, forward)
+	if not typing then
+		rawMove += Controls.Move()
+	end
 	if rawMove.Magnitude > 1 then
 		rawMove = rawMove.Unit
 	end
@@ -138,9 +116,9 @@ function MovementInput:Poll()
 		rawMove = rawMove,
 		lookFlat = look,
 		look = cf.LookVector, -- full camera direction (up-dash checks the pitch)
-		jumpHeld = held(K.Jump),
-		sprintHeld = held(K.Sprint),
-		crouchHeld = held(K.Crouch),
+		jumpHeld = held("Jump"),
+		sprintHeld = held("Sprint"),
+		crouchHeld = held("Crouch"),
 		jumpPressed = self._edges.Jump and not typing,
 		crouchPressed = self._edges.Crouch and not typing,
 		dashPressed = self._edges.Dash and not typing,
@@ -150,9 +128,7 @@ function MovementInput:Poll()
 end
 
 function MovementInput:Destroy()
-	for actionName in self.config.Keys do
-		ContextActionService:UnbindAction(ACTION_PREFIX .. actionName)
-	end
+	Controls.Unbind(ACTION)
 	for _, connection in self._connections do
 		connection:Disconnect()
 	end

@@ -91,6 +91,13 @@ local mechs = MechClient.new({
 local SettingsMenu = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Client"):WaitForChild("SettingsMenu"))
 SettingsMenu.new({ mechCamera = mechs.camera })
 
+-- Phones / tablets: on-screen joystick and buttons (Roblox's own touch controls are off
+-- because the movement system replaces them). Shown whenever the last input was touch.
+if game:GetService("UserInputService").TouchEnabled then
+	local TouchControls = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Client"):WaitForChild("TouchControls"))
+	TouchControls.new()
+end
+
 -- Lobby UI (pad signs, squad panel) in the lobby place.
 if IN_LOBBY_PLACE then
 	local LobbyHud = require(ReplicatedStorage:WaitForChild("Lobby"):WaitForChild("Client"):WaitForChild("LobbyHud"))
@@ -107,6 +114,8 @@ if MatchConfig.Mode == "Match" and (not IN_LOBBY_PLACE or LobbyConfig.LobbyHosts
 		local MatchHud = require(MatchClient:WaitForChild("MatchHud"))
 		local ShopWindow = require(MatchClient:WaitForChild("ShopWindow"))
 		local matchHud = MatchHud.new()
+		-- Base repair drones (yours and everyone else's).
+		require(MatchClient:WaitForChild("HealDrones")).new()
 		ShopWindow.new({
 			mechCamera = mechs.camera,
 			notify = function(text)
