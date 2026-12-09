@@ -1080,6 +1080,27 @@ function MapBuilder.Build()
 			CanQuery = false,
 		})
 		local spawnPosition = center - toTown * 18 + right * -14 + Vector3.new(0, 3, 0)
+		-- A real SpawnLocation (MatchServer sets each pilot's RespawnLocation to it), so
+		-- Roblox spawns the character here in the first place. Moving it after it loads
+		-- races the client, which already owns it, and loses live.
+		local spawnPad = part(f, {
+			ClassName = "SpawnLocation",
+			Name = "PilotSpawn",
+			Size = Vector3.new(6, 1, 6),
+			CFrame = CFrame.lookAt(spawnPosition - Vector3.new(0, 3.5, 0), spawnPosition - Vector3.new(0, 3.5, 0) + toTown),
+			Transparency = 1,
+			CanCollide = false,
+			CanTouch = false,
+			CanQuery = false,
+			CastShadow = false,
+		}) :: SpawnLocation
+		spawnPad.Neutral = true
+		spawnPad.AllowTeamChangeOnTouch = false
+		spawnPad.Duration = 0 -- no spawn forcefield (the base shield does that job)
+		local decal = spawnPad:FindFirstChildOfClass("Decal")
+		if decal then
+			decal:Destroy()
+		end
 		local mechFeet = center + toTown * 4 + right * 12
 		local terminalPosition = center - toTown * 22 + right * 14
 
@@ -1154,6 +1175,7 @@ function MapBuilder.Build()
 			folder = f,
 			shield = shield,
 			spawn = CFrame.lookAt(spawnPosition, spawnPosition + toTown),
+			spawnLocation = spawnPad,
 			mechSpot = CFrame.lookAt(mechFeet, mechFeet - toTown), -- faces the pilot's spawn side
 			terminal = terminal,
 			turretPosition = turretBase + Vector3.new(0, 14, 0),

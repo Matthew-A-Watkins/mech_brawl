@@ -61,8 +61,17 @@ function LaserPulse.Action(player: Player, mech: Model, action: string, payload)
 	if not info or not mech:GetAttribute("LaserCharging") then
 		return -- not charging / cancelled
 	end
-	if os.clock() - info.started < L.ChargeTime * 0.75 then
-		return
+	-- The Fire can land early if the Activate was held up by a lag spike: wait out the
+	-- rest of the minimum charge instead of eating the shot (still cancellable by EMP).
+	local early = L.ChargeTime * 0.75 - (os.clock() - info.started)
+	if early > 0 then
+		if early > 0.5 then
+			return -- far too early: not a real charge
+		end
+		task.wait(early)
+		if charging[mech] ~= info or not mech:GetAttribute("LaserCharging") then
+			return
+		end
 	end
 	charging[mech] = nil
 	mech:SetAttribute("LaserCharging", false)
@@ -75,7 +84,7 @@ function LaserPulse.Action(player: Player, mech: Model, action: string, payload)
 	if not isFinite(origin) or not isFinite(direction) or direction.Magnitude < 0.5 then
 		return
 	end
-	if (origin - root.Position).Magnitude > 24 then
+	if (origin - root.Position).Magnitude > ctx.DamageService.MechSlack(player, mech, root, 24) then
 		return
 	end
 	direction = direction.Unit

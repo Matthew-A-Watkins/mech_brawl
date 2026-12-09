@@ -39,6 +39,7 @@ local Workspace = game:GetService("Workspace")
 local BulletRenderer = require(script.Parent.BulletRenderer)
 local DamageNumbers = require(script.Parent.DamageNumbers)
 local MechFX = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Client"):WaitForChild("MechFX"))
+local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
 local WeaponHud = require(script.Parent.WeaponHud)
 
 local ACTION_SLOT = "Weapon_Slot"
@@ -277,29 +278,45 @@ function WeaponController:_weaponSound(name: string)
 	end
 end
 
+-- Slot and reload keys (bound again whenever they're changed in the settings menu).
+function WeaponController:_bindKeys()
+	local K = self.config.Keys
+	ContextActionService:UnbindAction(ACTION_SLOT)
+	ContextActionService:UnbindAction(ACTION_RELOAD)
+	local slots = Keybinds.Bindable(K.Slots)
+	if #slots > 0 then
+		ContextActionService:BindActionAtPriority(ACTION_SLOT, function(_, state, input)
+			if state == Enum.UserInputState.Begin then
+				local slot = table.find(K.Slots, input.KeyCode)
+				if slot then
+					self:EquipSlot(slot)
+				end
+			end
+			return Enum.ContextActionResult.Sink
+		end, false, Enum.ContextActionPriority.High.Value, table.unpack(slots))
+	end
+	local reload = Keybinds.Bindable({ K.Reload })
+	if #reload > 0 then
+		ContextActionService:BindActionAtPriority(ACTION_RELOAD, function(_, state)
+			if state == Enum.UserInputState.Begin then
+				self:Reload()
+			end
+			return Enum.ContextActionResult.Sink
+		end, false, Enum.ContextActionPriority.High.Value, table.unpack(reload))
+	end
+end
+
 function WeaponController:_bindInput()
 	local K = self.config.Keys
-	ContextActionService:BindActionAtPriority(ACTION_SLOT, function(_, state, input)
-		if state == Enum.UserInputState.Begin then
-			local slot = table.find(K.Slots, input.KeyCode)
-			if slot then
-				self:EquipSlot(slot)
-			end
-		end
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.ContextActionPriority.High.Value, table.unpack(K.Slots))
-
-	ContextActionService:BindActionAtPriority(ACTION_RELOAD, function(_, state)
-		if state == Enum.UserInputState.Begin then
-			self:Reload()
-		end
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.ContextActionPriority.High.Value, K.Reload)
+	self:_bindKeys()
+	table.insert(self._connections, Keybinds.Changed:Connect(function()
+		self:_bindKeys()
+	end))
 
 	table.insert(
 		self._connections,
 		UserInputService.InputBegan:Connect(function(input, gameProcessed)
-			if not gameProcessed and input.UserInputType == K.Fire then
+			if not gameProcessed and Keybinds.Matches(input, K.Fire) then
 				self.triggerHeld = true
 				self:_primary(false)
 			end
@@ -308,7 +325,7 @@ function WeaponController:_bindInput()
 	table.insert(
 		self._connections,
 		UserInputService.InputEnded:Connect(function(input)
-			if input.UserInputType == K.Fire then
+			if Keybinds.Matches(input, K.Fire) then
 				self.triggerHeld = false
 			end
 		end)
@@ -316,7 +333,7 @@ function WeaponController:_bindInput()
 	table.insert(
 		self._connections,
 		UserInputService.InputBegan:Connect(function(input, gameProcessed)
-			if not gameProcessed and input.UserInputType == K.Aim then
+			if not gameProcessed and Keybinds.Matches(input, K.Aim) then
 				self.aimHeld = true
 				self.aimToggled = not self.aimToggled
 			end
@@ -325,7 +342,7 @@ function WeaponController:_bindInput()
 	table.insert(
 		self._connections,
 		UserInputService.InputEnded:Connect(function(input)
-			if input.UserInputType == K.Aim then
+			if Keybinds.Matches(input, K.Aim) then
 				self.aimHeld = false
 			end
 		end)

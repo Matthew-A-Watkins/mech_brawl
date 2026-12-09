@@ -365,6 +365,17 @@ function KitClient:_updateCharge()
 		return
 	end
 	local t = os.clock() - charge.started
+	-- The server confirms the charge with LaserCharging. If it never does (it turned
+	-- the Activate down, e.g. a stun it saw first), stop charging and give the special
+	-- back instead of shuddering into a shot that can't fire.
+	if s.mech:GetAttribute("LaserCharging") then
+		charge.confirmed = true
+	elseif not charge.confirmed and t >= L.ChargeTime * 0.8 then
+		s.charge = nil
+		s.controller:SetSpeedMultiplier("Laser", nil)
+		self.localReadyAt = 0
+		return
+	end
 	-- The charge builds into a violent shudder.
 	local build = (t / L.ChargeTime) ^ 2
 	self.camera:Kick(Vector3.new((math.random() - 0.5) * 0.5 * build, (math.random() - 0.5) * 0.5 * build, (math.random() - 0.5) * 0.3 * build))

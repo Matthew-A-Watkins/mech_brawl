@@ -59,11 +59,11 @@ local MechKit = require(Mechs:WaitForChild("Kit"):WaitForChild("MechKit"))
 local KitConfig = require(Mechs.Kit:WaitForChild("KitConfig"))
 local MovementController = require(ReplicatedStorage:WaitForChild("Movement"):WaitForChild("Core"):WaitForChild("MovementController"))
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Weapons"):WaitForChild("WeaponConfig"))
+local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
 
 local ACTION_USE = "Mech_Use"
 local ACTION_PUNCH = "Mech_Punch"
 local ACTION_SPECIAL = "Mech_Special"
-local USE_KEY = Enum.KeyCode.E
 local STATE_INTERVAL = 0.05
 
 local function findMech(instance: Instance): Model?
@@ -172,57 +172,73 @@ function MechClient.new(deps)
 		end
 	end
 
-	ContextActionService:BindActionAtPriority(ACTION_USE, function(_, state)
-		if state == Enum.UserInputState.Begin then
-			self.useHeld = true
-			if not self.session then
-				self:_tryBoard()
-			end
-		elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
-			self.useHeld = false
-			self.ejectHold = 0
-			self.ejectSent = false
+	-- Use / punch / parry / special keys (bound again when changed in the settings menu).
+	local function bindKeys()
+		ContextActionService:UnbindAction(ACTION_USE)
+		ContextActionService:UnbindAction(ACTION_PUNCH)
+		ContextActionService:UnbindAction(ACTION_SPECIAL)
+		local useKeys = Keybinds.Bindable(KitConfig.Keys.Use)
+		local specialKeys = Keybinds.Bindable(KitConfig.Keys.Special)
+		if #useKeys > 0 then
+			ContextActionService:BindActionAtPriority(ACTION_USE, function(_, state)
+				if state == Enum.UserInputState.Begin then
+					self.useHeld = true
+					if not self.session then
+						self:_tryBoard()
+					end
+				elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+					self.useHeld = false
+					self.ejectHold = 0
+					self.ejectSent = false
+				end
+				return Enum.ContextActionResult.Sink
+			end, false, Enum.ContextActionPriority.High.Value, table.unpack(useKeys))
 		end
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.ContextActionPriority.High.Value, USE_KEY)
 
-	-- F / V: punch, or parry for Sword + Barrier (right click is the barrier then).
-	local meleeKeys = table.clone(MechConfig.Mech.Punch.Keys)
-	for _, key in KitConfig.Keys.ParryFallback do
-		if not table.find(meleeKeys, key) then
-			table.insert(meleeKeys, key)
+		-- F / V: punch, or parry for Sword + Barrier (right click is the barrier then).
+		local meleeKeys = Keybinds.Bindable(MechConfig.Mech.Punch.Keys)
+		for _, key in KitConfig.Keys.ParryFallback do
+			if not table.find(meleeKeys, key) then
+				table.insert(meleeKeys, key)
+			end
+		end
+		if #meleeKeys > 0 then
+			ContextActionService:BindActionAtPriority(ACTION_PUNCH, function(_, state, input)
+				local s = self.session
+				if not s then
+					return Enum.ContextActionResult.Pass -- on foot these keys are free
+				end
+				if state == Enum.UserInputState.Begin then
+					local parryKeys = s.mounts.ParryKeys
+					if parryKeys and table.find(parryKeys, input.KeyCode) then
+						if not self.kit:IsBlocked() then
+							self.sword:Parry()
+						end
+					elseif s.mounts.Punch and table.find(MechConfig.Mech.Punch.Keys, input.KeyCode) then
+						self:_tryPunch()
+					end
+				end
+				return Enum.ContextActionResult.Sink
+			end, false, Enum.ContextActionPriority.High.Value, table.unpack(meleeKeys))
+		end
+
+		-- R: the special (on foot, R is reload, so pass it through).
+		if #specialKeys > 0 then
+			ContextActionService:BindActionAtPriority(ACTION_SPECIAL, function(_, state)
+				if not self.session then
+					return Enum.ContextActionResult.Pass
+				end
+				if state == Enum.UserInputState.Begin then
+					self.kit:SpecialInput(true)
+				elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+					self.kit:SpecialInput(false)
+				end
+				return Enum.ContextActionResult.Sink
+			end, false, Enum.ContextActionPriority.High.Value, table.unpack(specialKeys))
 		end
 	end
-	ContextActionService:BindActionAtPriority(ACTION_PUNCH, function(_, state, input)
-		local s = self.session
-		if not s then
-			return Enum.ContextActionResult.Pass -- on foot these keys are free
-		end
-		if state == Enum.UserInputState.Begin then
-			local parryKeys = s.mounts.ParryKeys
-			if parryKeys and table.find(parryKeys, input.KeyCode) then
-				if not self.kit:IsBlocked() then
-					self.sword:Parry()
-				end
-			elseif s.mounts.Punch and table.find(MechConfig.Mech.Punch.Keys, input.KeyCode) then
-				self:_tryPunch()
-			end
-		end
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.ContextActionPriority.High.Value, table.unpack(meleeKeys))
-
-	-- R: the special (on foot, R is reload, so pass it through).
-	ContextActionService:BindActionAtPriority(ACTION_SPECIAL, function(_, state)
-		if not self.session then
-			return Enum.ContextActionResult.Pass
-		end
-		if state == Enum.UserInputState.Begin then
-			self.kit:SpecialInput(true)
-		elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
-			self.kit:SpecialInput(false)
-		end
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.ContextActionPriority.High.Value, table.unpack(KitConfig.Keys.Special))
+	bindKeys()
+	table.insert(self._connections, Keybinds.Changed:Connect(bindKeys))
 
 	-- Mouse buttons while piloting.
 	local function onMouse(input: InputObject, held: boolean)
@@ -230,9 +246,9 @@ function MechClient.new(deps)
 		if not s then
 			return
 		end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		if Keybinds.Matches(input, WeaponConfig.Keys.Fire) then
 			s.primary:SetTrigger(held)
-		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+		elseif Keybinds.Matches(input, WeaponConfig.Keys.Aim) then
 			local mode = s.mounts.RightClick
 			if mode == "Secondary" and s.secondary then
 				s.secondary:SetTrigger(held)
@@ -792,7 +808,7 @@ function MechClient:_update(dt: number)
 		local nearby = if self.boarding == nil then self:_ownMechNearby() else nil
 		self.hud:SetBoardPrompt(
 			nearby ~= nil,
-			if nearby and nearby:GetAttribute("Owner") ~= Players.LocalPlayer.UserId then "[E]  STEAL MECH" else "[E]  BOARD MECH"
+			if nearby and nearby:GetAttribute("Owner") ~= Players.LocalPlayer.UserId then "[" .. Keybinds.Label("Use") .. "]  STEAL MECH" else "[" .. Keybinds.Label("Use") .. "]  BOARD MECH"
 		)
 		local pilot = self.deps.getPilot()
 		self.kit:UpdateOnFoot(dt, self.character, if pilot and not pilot.paused then pilot.controller else nil)

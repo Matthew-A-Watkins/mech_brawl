@@ -20,7 +20,9 @@ local KitConfig = {}
 --------------------------------------------------------------------------------
 -- INPUT / TEST WINDOW
 --------------------------------------------------------------------------------
+-- Defaults; players rebind them in the settings menu (ReplicatedStorage.Settings.Keybinds).
 KitConfig.Keys = {
+	Use = { Enum.KeyCode.E }, -- Board your mech (or steal one); hold to eject.
 	Special = { Enum.KeyCode.R },
 	ParryFallback = { Enum.KeyCode.F }, -- Sword + Barrier: right click is the barrier, so parry moves here.
 }
@@ -92,7 +94,7 @@ KitConfig.Options = {
 		{
 			Id = "Rockets",
 			Name = "Swarm Rockets",
-			Description = "Hold R to lock targets in front of you, release to fire 8 homing rockets.",
+			Description = "Hold the special key to lock targets in front of you, release to fire a volley of homing rockets (more rockets and bigger blasts with stars).",
 		},
 		{
 			Id = "Dome",

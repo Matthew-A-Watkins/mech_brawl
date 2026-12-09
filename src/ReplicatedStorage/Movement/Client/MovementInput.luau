@@ -13,8 +13,11 @@
 
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+
+local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
 
 local ACTION_PREFIX = "Movement_"
 local PRIORITY = Enum.ContextActionPriority.High.Value + 100
@@ -29,15 +32,11 @@ function MovementInput.new(config)
 	self._controls = nil
 	self._connections = {}
 
-	local sink = Enum.ContextActionResult.Sink
-	for actionName, keys in config.Keys do
-		ContextActionService:BindActionAtPriority(ACTION_PREFIX .. actionName, function(_, state)
-			if state == Enum.UserInputState.Begin and self._edges[actionName] ~= nil then
-				self._edges[actionName] = true
-			end
-			return sink
-		end, false, PRIORITY, table.unpack(keys))
-	end
+	self:_bindKeys()
+	-- Rebound in the settings menu: config.Keys was edited in place; bind again.
+	table.insert(self._connections, Keybinds.Changed:Connect(function()
+		self:_bindKeys()
+	end))
 
 	table.insert(
 		self._connections,
@@ -48,6 +47,22 @@ function MovementInput.new(config)
 
 	self:_disableDefaultControls()
 	return self
+end
+
+function MovementInput:_bindKeys()
+	local sink = Enum.ContextActionResult.Sink
+	for actionName, keys in self.config.Keys do
+		ContextActionService:UnbindAction(ACTION_PREFIX .. actionName)
+		local bindable = Keybinds.Bindable(keys)
+		if #bindable > 0 then
+			ContextActionService:BindActionAtPriority(ACTION_PREFIX .. actionName, function(_, state)
+				if state == Enum.UserInputState.Begin and self._edges[actionName] ~= nil then
+					self._edges[actionName] = true
+				end
+				return sink
+			end, false, PRIORITY, table.unpack(bindable))
+		end
+	end
 end
 
 function MovementInput:_disableDefaultControls()

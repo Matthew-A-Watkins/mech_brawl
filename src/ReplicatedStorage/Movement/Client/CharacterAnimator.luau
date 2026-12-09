@@ -39,12 +39,12 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Items = ReplicatedStorage:WaitForChild("Viewmodel"):WaitForChild("Items")
+local MatchConfig = require(ReplicatedStorage:WaitForChild("Match"):WaitForChild("MatchConfig"))
+local EYE = MatchConfig.Creeps and MatchConfig.Creeps.EyeBurst
 
 local CharacterAnimator = {}
 CharacterAnimator.__index = CharacterAnimator
 
-local BIND_NAME = "CharacterAnimator_Render"
-local BIND_PRIORITY = Enum.RenderPriority.Camera.Value + 3
 local TAU = math.pi * 2
 local GROUND_STATES = { Grounded = true, Sprinting = true, Crouching = true }
 
@@ -181,8 +181,17 @@ function CharacterAnimator.new()
 		end)
 	end
 
-	RunService:BindToRenderStep(BIND_NAME, BIND_PRIORITY, function(dt)
+	-- PreSimulation, NOT RenderStepped: every character's Humanoid has an Animator that
+	-- rewrites Motor6D.Transform during the animation step (after RenderStepped, before
+	-- physics places the parts). Pose written at render time gets wiped every frame and
+	-- the body stands stiff; written here it lands after the Animator, like MechAnimator.
+	self.stepConnection = RunService.PreSimulation:Connect(function(dt)
 		self:_step(math.min(dt, 0.1))
+	end)
+	-- Held weapons are anchored parts: placed on the rendered frame, after physics has
+	-- moved the bodies, so they never trail the hands.
+	self.renderConnection = RunService.PreRender:Connect(function()
+		self:_placeWeapons()
 	end)
 	return self
 end
@@ -207,6 +216,11 @@ function CharacterAnimator:_buildRig(character: Model)
 		end
 		motors[name] = motor
 	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not root or not humanoid then
+		return nil -- still streaming in
+	end
 	local pose, velocity = {}, {}
 	for _, key in CHANNELS do
 		pose[key] = 0
@@ -215,8 +229,8 @@ function CharacterAnimator:_buildRig(character: Model)
 	return {
 		character = character,
 		motors = motors,
-		root = character:FindFirstChild("HumanoidRootPart"),
-		humanoid = character:FindFirstChildOfClass("Humanoid"),
+		root = root,
+		humanoid = humanoid,
 		pose = pose,
 		velocity = velocity,
 		phase = 0,
@@ -231,6 +245,24 @@ function CharacterAnimator:_buildRig(character: Model)
 		weaponId = nil,
 		weapon = nil, -- { model, parts, rest, flash }
 	}
+end
+
+-- Are the rig's parts and joints still the live ones? With StreamingEnabled, parts that
+-- stream out and back in come back as new instances (new Motor6Ds), and a respawn or
+-- ScaleTo can swap them too. Posing stale joints does nothing: the body stands stiff
+-- while it moves, and the held weapon drops. Then the rig is rebuilt.
+local function rigIntact(rig): boolean
+	local character = rig.character
+	if rig.root.Parent ~= character or rig.humanoid.Parent ~= character then
+		return false
+	end
+	for _, motor in rig.motors do
+		local part = motor.Parent
+		if not part or part.Parent ~= character or not motor.Part0 or not motor.Part1 then
+			return false
+		end
+	end
+	return true
 end
 
 function CharacterAnimator:_dropWeapon(rig)
@@ -314,6 +346,10 @@ function CharacterAnimator:_step(dt: number)
 		if character.Parent then
 			seen[character] = true
 			local rig = self.rigs[character]
+			if rig and not rigIntact(rig) then
+				self:_dropWeapon(rig)
+				rig = nil
+			end
 			if rig == nil then
 				rig = self:_buildRig(character)
 				if not rig and character:FindFirstChild("Torso") then
@@ -322,7 +358,17 @@ function CharacterAnimator:_step(dt: number)
 				self.rigs[character] = rig -- nil (still loading): try again next frame
 			end
 			if rig and rig.root and rig.root.Parent and rig.humanoid and rig.humanoid.Health > 0 then
-				self:_animate(rig, dt)
+				-- One broken body must never stop everyone else animating: drop its rig
+				-- (rebuilt next frame) and say why, once.
+				local ok, err = pcall(self._animate, self, rig, dt)
+				if not ok then
+					self:_dropWeapon(rig)
+					self.rigs[character] = nil
+					if not self.warned then
+						self.warned = true
+						warn("[CharacterAnimator] rig failed, rebuilding:", err)
+					end
+				end
 			elseif rig then
 				self:_dropWeapon(rig)
 			end
@@ -493,6 +539,13 @@ function CharacterAnimator:_animate(rig, dt: number)
 	target.waistPitch += aimPitch * 0.35
 	target.neckPitch += aimPitch * 0.45
 
+	-- Grunt eye burst: plant the lead foot, sink and lean in, thrust the head at the
+	-- target; every bolt snaps the head back. (The gun drops to the hip, below.)
+	rig.eyeWeight = 0
+	if rig.npc and EYE then
+		self:_eyeBurst(rig, target)
+	end
+
 	-- Spring every channel toward its target (substepped for stability).
 	local pose, velocity = rig.pose, rig.velocity
 	local steps = math.max(1, math.ceil(dt * 240))
@@ -606,7 +659,7 @@ function CharacterAnimator:_animate(rig, dt: number)
 	local wanted = poses.Ready
 	if reloading then
 		wanted = poses.Reload
-	elseif stateName == "Sprinting" or stateName == "Dashing" then
+	elseif stateName == "Sprinting" or stateName == "Dashing" or rig.eyeWeight > 0.3 then
 		wanted = poses.Carry
 	elseif stateName == "Sliding" then
 		wanted = poses.Slide
@@ -634,7 +687,7 @@ function CharacterAnimator:_animate(rig, dt: number)
 	for i, rest in weapon.rest do
 		cframes[i] = gripCF * rest
 	end
-	Workspace:BulkMoveTo(weapon.parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
+	self:_queueWeapon(rig, weapon)
 	local flashing = os.clock() < rig.flashUntil
 	if flashing ~= weapon.flashing then
 		weapon.flashing = flashing
@@ -679,6 +732,71 @@ function CharacterAnimator:_animate(rig, dt: number)
 	self:_solveArm(m.LeftShoulder, m.LeftElbow, m.LeftWrist, upperTorso, leftTarget, down - aimFrame.RightVector * 0.7 + aimFrame.LookVector * -0.2)
 end
 
+-- Eye burst pose + effects, from the EyeBurst attribute (server time it began).
+function CharacterAnimator:_eyeBurst(rig, target)
+	local character = rig.character
+	local started = character:GetAttribute("EyeBurst")
+	local light = rig.eyeLight
+	if not started then
+		return
+	end
+	local elapsed = Workspace:GetServerTimeNow() - started
+	local firing = elapsed - EYE.WindUp
+	local total = EYE.WindUp + EYE.Shots * EYE.Interval + EYE.Recover
+	if elapsed < 0 or elapsed > total then
+		if light then
+			light.Enabled = false
+		end
+		return
+	end
+	local into = math.clamp(elapsed / (EYE.WindUp * 0.7), 0, 1)
+	local out = math.clamp((total - elapsed) / EYE.Recover, 0, 1)
+	local w = math.min(into, out)
+	w = w * w * (3 - 2 * w) -- smoothstep
+	rig.eyeWeight = w
+
+	-- Lunge: left foot planted forward, right leg braced back, hips sunk, chest over
+	-- the front knee, head pushed out at the target.
+	target.lHip += 40 * w
+	target.lKnee += -35 * w
+	target.lAnkle += 18 * w
+	target.rHip += -24 * w
+	target.rKnee += -14 * w
+	target.rAnkle += 10 * w
+	target.rootY += -0.35 * w
+	target.rootPitch += -10 * w
+	target.waistPitch += -8 * w
+	target.neckPitch += 6 * w
+	target.lShoulder += -15 * w
+	target.lShoulderRoll += -20 * w
+
+	-- Each bolt: the head snaps back (neck spring kick) and the eyes flare.
+	local shot = if firing >= 0 then math.floor(firing / EYE.Interval) else -1
+	if shot >= 0 and shot < EYE.Shots and shot ~= rig.eyeShot then
+		rig.eyeShot = shot
+		rig.velocity.neckPitch += 320
+		rig.velocity.waistPitch += 90
+	elseif shot < 0 then
+		rig.eyeShot = nil
+	end
+	local head = character:FindFirstChild("Head")
+	if head and (not light or light.Parent ~= head) then
+		light = head:FindFirstChild("EyeGlow") :: PointLight? or Instance.new("PointLight")
+		light.Name = "EyeGlow"
+		light.Color = EYE.Color
+		light.Range = 10
+		light.Shadows = false
+		light.Parent = head
+		rig.eyeLight = light
+	end
+	if light then
+		local sinceShot = if firing >= 0 then firing % EYE.Interval else 1
+		local burst = firing >= 0 and firing < EYE.Shots * EYE.Interval
+		light.Enabled = true
+		light.Brightness = (if burst then 3 + 5 * math.max(0, 1 - sinceShot / 0.05) else 1.5) * w
+	end
+end
+
 -- Knife (or anything not held two-handed): ride along in the right hand.
 function CharacterAnimator:_placeInHand(rig, weapon)
 	local hand = rig.character:FindFirstChild("RightHand")
@@ -691,8 +809,32 @@ function CharacterAnimator:_placeInHand(rig, weapon)
 	for i, rest in weapon.rest do
 		cframes[i] = gripCF * rest
 	end
-	Workspace:BulkMoveTo(weapon.parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
+	self:_queueWeapon(rig, weapon)
 	self:_setWeaponVisible(rig, weapon)
+end
+
+-- The weapon's CFrames were worked out before physics (with the pose). Remember where
+-- the body was then; _placeWeapons carries them along with however far it moved since.
+function CharacterAnimator:_queueWeapon(rig, weapon)
+	weapon.placedRoot = rig.root.CFrame
+end
+
+function CharacterAnimator:_placeWeapons()
+	for _, rig in self.rigs do
+		local weapon = rig and rig.weapon
+		if weapon and weapon.visible and weapon.placedRoot and rig.root.Parent then
+			local delta = rig.root.CFrame * weapon.placedRoot:Inverse()
+			local moved = weapon.moved
+			if not moved then
+				moved = table.create(#weapon.parts, CFrame.identity)
+				weapon.moved = moved
+			end
+			for i, cf in weapon.cframes do
+				moved[i] = delta * cf
+			end
+			Workspace:BulkMoveTo(weapon.parts, moved, Enum.BulkMoveMode.FireCFrameChanged)
+		end
+	end
 end
 
 -- Hidden for your own character in first person (the viewmodel shows it instead).
@@ -754,7 +896,12 @@ function CharacterAnimator:_solveArm(shoulder: Motor6D, elbow: Motor6D, wrist: M
 end
 
 function CharacterAnimator:Destroy()
-	RunService:UnbindFromRenderStep(BIND_NAME)
+	if self.stepConnection then
+		self.stepConnection:Disconnect()
+	end
+	if self.renderConnection then
+		self.renderConnection:Disconnect()
+	end
 	if self.shotConnection then
 		self.shotConnection:Disconnect()
 	end

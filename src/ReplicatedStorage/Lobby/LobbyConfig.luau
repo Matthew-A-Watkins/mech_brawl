@@ -18,10 +18,19 @@
 	server instead (the lobby is far away from the match map), then brings you back.
 ]]
 
+local RunService = game:GetService("RunService")
+
 local LobbyConfig = {}
 
-LobbyConfig.LobbyPlaceId = 0 -- <- the published lobby place's PlaceId
-LobbyConfig.MatchPlaceId = 0 -- <- the published match place's PlaceId
+LobbyConfig.LobbyPlaceId = 110498517876218 -- <- the published lobby place's PlaceId
+LobbyConfig.MatchPlaceId = 80520212597880 -- <- the published match place's PlaceId
+
+-- Does the lobby place run matches itself? Only in Studio (teleports don't work
+-- there) or while the match place isn't published. Live, the lobby has no match
+-- server, so nothing match-related (HUD, remotes) exists there.
+function LobbyConfig.LobbyHostsMatches(): boolean
+	return RunService:IsStudio() or LobbyConfig.MatchPlaceId == 0
+end
 
 LobbyConfig.Origin = Vector3.new(0, 0, 4000) -- Hangar floor centre (far from the match map).
 LobbyConfig.Pads = 4

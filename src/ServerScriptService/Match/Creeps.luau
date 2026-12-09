@@ -351,6 +351,8 @@ local function spawnCreep(p)
 	local standAt = spot.position + Vector3.new(0, spot.lift or 0, 0)
 	local lookAt = Vector3.new(face.X, standAt.Y, face.Z)
 	model:PivotTo(if (lookAt - standAt).Magnitude > 0.1 then CFrame.lookAt(standAt, lookAt) else CFrame.new(standAt))
+	-- Stream the whole body in and out at once (CharacterAnimator needs every joint).
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	model.Parent = getFolder()
 	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
 	pcall(function()
@@ -383,6 +385,8 @@ local function spawnCreep(p)
 		nextWander = now + 2.5, -- walk out of the door first
 		nextShot = 0,
 		burstLeft = def.BurstCount,
+		nextEye = now + rng:NextNumber(2, 5),
+		eyeUntil = 0,
 		repathAt = now + rng:NextNumber(0, 0.5),
 		lastPosition = root.Position,
 		stuckSince = now,
@@ -492,12 +496,17 @@ local function fire(creep, aimAt: Vector3)
 		return
 	end
 	local def = creep.def
-	local head = creep.model:FindFirstChild("Head") :: BasePart?
-	-- Roughly where the held weapon's muzzle is (clients draw the gun in front of the
-	-- chest, or on the shoulder for a launcher).
+	-- Roughly where the held weapon's muzzle is: clients draw the rifle across the chest
+	-- (CharacterAnimator) and the launcher on the right shoulder.
 	local root = creep.root.CFrame
-	local base = if head then head.Position else root.Position + Vector3.new(0, 1.5, 0)
-	local origin = base + root.RightVector * (if creep.kind == "Rocket" then 0.6 else 0.35) + root.LookVector * (if creep.kind == "Rocket" then 2.2 else 2) - root.UpVector * (if creep.kind == "Rocket" then 0.1 else 0.55)
+	local scale = def.Scale or 1
+	local chest = root.Position + root.UpVector * 1.6 * scale
+	local flat = Vector3.new(aimAt.X - chest.X, 0, aimAt.Z - chest.Z)
+	local look = if flat.Magnitude > 0.1 then flat.Unit else root.LookVector
+	local right = look:Cross(Vector3.yAxis)
+	local origin = if creep.kind == "Rocket"
+		then chest + right * 0.6 * scale + Vector3.yAxis * 0.5 * scale + look * 2.2 * scale
+		else chest + right * 0.4 * scale - Vector3.yAxis * 0.3 * scale + look * 2.4 * scale
 	creep.model:SetAttribute("Shots", (creep.model:GetAttribute("Shots") or 0) + 1)
 	local spreadDeg = stat(def, "Spread")
 	local spread = CFrame.Angles(math.rad(rng:NextNumber(-spreadDeg, spreadDeg)), math.rad(rng:NextNumber(-spreadDeg, spreadDeg)), 0)
@@ -519,6 +528,56 @@ local function fire(creep, aimAt: Vector3)
 		spec.length = 2.4
 	end
 	Projectiles.Fire(spec)
+end
+
+-- Eye burst: one bolt from an eye (alternating), at where the target is right now.
+local function eyeBolt(creep, target, side: number)
+	if not creeps[creep.model] or creep.humanoid.Health <= 0 then
+		return
+	end
+	local head = creep.model:FindFirstChild("Head") :: BasePart?
+	if not head then
+		return
+	end
+	local E = C.EyeBurst
+	local aimPart = target.model and target.model.PrimaryPart
+	local aimAt = if aimPart and aimPart.Parent then aimPart.Position else target.position
+	local hc = head.CFrame
+	local origin = hc.Position + hc.LookVector * 0.7 + hc.RightVector * 0.22 * side + hc.UpVector * 0.1
+	local spread = CFrame.Angles(math.rad(rng:NextNumber(-E.Spread, E.Spread)), math.rad(rng:NextNumber(-E.Spread, E.Spread)), 0)
+	local direction = (CFrame.lookAt(origin, aimAt) * spread).LookVector
+	Projectiles.Fire({
+		origin = origin + direction * 0.3,
+		direction = direction,
+		speed = E.BoltSpeed,
+		range = E.Range + 30,
+		pilotDamage = E.PilotDamage,
+		mechDamage = E.MechDamage,
+		ignore = { getFolder() },
+		color = E.Color,
+		width = 0.22,
+		length = 3.5,
+	})
+end
+
+-- Plant, lean in and fire a burst from the eyes; the gun waits until it's over.
+local function eyeBurst(creep, target, flat: Vector3, t: number)
+	local E = C.EyeBurst
+	local duration = E.WindUp + E.Shots * E.Interval + E.Recover
+	creep.nextEye = t + duration + rng:NextNumber(E.Cooldown.Min, E.Cooldown.Max)
+	creep.eyeUntil = t + duration
+	creep.nextShot = math.max(creep.nextShot, t + duration)
+	creep.chasing = nil
+	creep.model:SetAttribute("EyeBurst", Workspace:GetServerTimeNow())
+	if flat.Magnitude > 0.1 then
+		creep.humanoid.AutoRotate = false
+		creep.aim.CFrame = CFrame.lookAt(Vector3.zero, flat)
+		creep.aim.Enabled = true
+		creep.humanoid:MoveTo(creep.root.Position + flat.Unit * E.Step)
+	end
+	for i = 0, E.Shots - 1 do
+		task.delay(E.WindUp + i * E.Interval, eyeBolt, creep, target, if i % 2 == 0 then 1 else -1)
+	end
 end
 
 local function think(creep, t: number)
@@ -550,6 +609,10 @@ local function think(creep, t: number)
 			creep.model:SetAttribute("AimPitch", math.floor(pitch + 0.5))
 		end
 	end
+	-- Mid eye burst: it has already stepped in and is facing the target.
+	if creep.eyeUntil > t then
+		return
+	end
 	if not best then
 		standDown(creep)
 		creep.chasing = nil
@@ -578,6 +641,11 @@ local function think(creep, t: number)
 	creep.humanoid.WalkSpeed = def.WalkSpeed
 	creep.waypoints = nil
 	local flat = Vector3.new(best.position.X - root.Position.X, 0, best.position.Z - root.Position.Z)
+	local E = C.EyeBurst
+	if E and bestDistance <= E.Range and t >= creep.nextEye then
+		eyeBurst(creep, best, flat, t)
+		return
+	end
 	if bestDistance > def.FireRange * 0.8 then
 		standDown(creep)
 		if not creep.chasing or (creep.chasing - best.position).Magnitude > 6 then

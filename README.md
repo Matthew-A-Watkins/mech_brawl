@@ -110,9 +110,11 @@ There are two places, and each has its own project file. Both contain all the co
 Open the matching place file in Studio and connect with the Rojo plugin.
 
 **Going live:**
-1. Publish both places into the same experience.
-2. Make the lobby the start place.
-3. Paste both PlaceIds into `ReplicatedStorage/Lobby/LobbyConfig` (`LobbyPlaceId`, `MatchPlaceId`).
+1. Both places live in one experience: the Lobby is the start place, the Match is a second place. Their PlaceIds are in `ReplicatedStorage/Lobby/LobbyConfig` (`LobbyPlaceId`, `MatchPlaceId`).
+2. Publish with `./publish.sh` (both), `./publish.sh lobby` or `./publish.sh match`. It runs `rojo upload` through Open Cloud, so Studio doesn't need to be open. It needs an Open Cloud API key with **universe-places: Write** on the experience, either in `$ROBLOX_API_KEY` or in a `.roblox_api_key` file in the repo root (gitignored).
+3. An upload builds each place purely from its project file: anything that exists only in a `.rbxl` (hand-placed parts, Lighting tweaks) is not published. That's why the project files also set the environment a Studio template would give you: `Lighting` (Future lighting, environment light, an `Atmosphere`, `Sky` and `Bloom`) and `Workspace.Terrain.Decoration` (the animated grass). Scripts can't change those at runtime. The match's orange haze and colour grade are applied on top of that by `MapBuilder` when a match starts.
+4. Servers that are already running keep the old version until they close. **Restart Servers for Updates** in Creator Hub moves everyone over.
+5. Teleports between the places only work live, not in Studio.
 
 ### Option B: by hand
 
@@ -147,7 +149,15 @@ Open the matching place file in Studio and connect with the Rojo plugin.
 | Right click | Aim down sights (AR), scope (sniper) |
 | E | Board your mech (on foot). Hold to eject (in the mech). |
 | R | Reload |
+| P (or the ⚙ at the top right) | Settings: rebind any control |
 | F3 | Debug HUD |
+
+These are the defaults. **Every control can be rebound in the settings menu** (`ReplicatedStorage/Settings`):
+- Click a key slot, then press the new key. Fire and Aim also take a mouse button. Backspace clears a slot; clicking it again (or waiting 6 seconds) cancels. Most actions take two keys.
+- A key used by two actions that are live at the same time shows in red (R as reload on foot and as the special in a mech is fine: they're never live together).
+- **Reset to defaults** puts everything back.
+- Binds are saved per player in a DataStore (`ServerScriptService/Settings/SettingsServer`, store `Keybinds_v1`) and follow you between the lobby and match servers. In Studio this needs **Game Settings › Security › Enable Studio Access to API Services**; without it binds still work but reset each session.
+- How it works: `Settings/Keybinds` lists every action and edits the original config tables (`MovementConfig.Keys`, `WeaponConfig.Keys`, `KitConfig.Keys`, `MechConfig.Mech.Punch.Keys`) in place, so code that reads them live follows along; code that binds keys once listens to `Keybinds.Changed` and binds again. The mech HUD hints (`[E] BOARD MECH`, `[F] PUNCH`, ...) show your current keys.
 
 > **Dash note:** Your mechanics list skipped item 5, but dash shows up everywhere else in the spec (the movement chain, the state list, the HUD and the camera kick). I implemented it as a short burst with a cooldown, bound to **Q**.
 
@@ -309,7 +319,7 @@ You can't aim while drawing or reloading. Tune it in `WeaponConfig.Weapons.Rifle
 
 ### Third-person animation (what other players see)
 
-`Movement/Client/CharacterAnimator` animates every R15 player character procedurally on every client and replaces Roblox's default `Animate` script (R6 characters keep the defaults):
+`Movement/Client/CharacterAnimator` animates every R15 player character procedurally on every client and replaces Roblox's default `Animate` script (R6 characters keep the defaults). It poses the joints in `PreSimulation`, after the Humanoid's built-in Animator has run (posed earlier, the Animator wipes it every frame and bodies stand stiff), and places held guns on the rendered frame so they don't trail the hands. A rig whose joints get replaced (streaming, respawn) is rebuilt automatically.
 - **Moving:** a run cycle with knee lift, toe-off, a bounce on every step and hips twisting against the shoulders; sprinting lengthens the stride; free arms pump. Crouch walking folds the legs.
 - **Slide:** lead leg out, trailing leg tucked, leaning way back, free arm out for balance.
 - **Wall run:** leaning off the wall.
@@ -427,7 +437,9 @@ You can get in and out of your mech any time (E). There's no repair except Repai
   | Heavy Grunt | 140 | Assault rifle: 10-shot fast bursts | 35 |
   | Rocket Grunt (battle only) | 90 | Slow rockets: splash, 70 to mechs (5x a rifle bolt) and a 1.5s stun | 30 |
 
-  Grunts are animated on every client by `CharacterAnimator` (the same procedural run, poses and two-handed hold as players): rifles across the chest, the launcher on the shoulder, raised and aimed only while they have a target, kicking and flashing on every shot. Heavies wear armour and a pauldron; Rocket Grunts carry a backpack of spare rockets.
+  Grunts are animated on every client by `CharacterAnimator` (the same procedural run, poses and two-handed hold as players): rifles across the chest, the launcher on the shoulder, raised and aimed only while they have a target, kicking and flashing on every shot. Shots leave from the drawn gun's muzzle. Heavies wear armour and a pauldron; Rocket Grunts carry a backpack of spare rockets.
+
+  **Eye burst** (every grunt, `MatchConfig.Creeps.EyeBurst`): within 60 studs, every 5-9 seconds a grunt drops its gun to the hip, plants a foot and steps 3 studs in, leans over the front knee and fires 4 quick red bolts from alternating eyes (8 damage to pilots, 15 to mechs). Its head snaps back with each bolt and its eyes flare red. The gun waits until the burst is over. The pose comes from the grunt's `EyeBurst` attribute (the server time it started), so every client sees the same thing.
 
   Each spawn has a 33% chance to be a Heavy, and there's at least one in every 6. Rocket Grunts join the mix (20%) once the battle starts.
 - **How many:** every participant has a share of 2 grunts (8 in a 4-player match). Your share scales with the scrap you're **carrying**: x(1 + carried / 111), so 0 scrap = x1 and 1000 = x10, and it refills that many times faster (x1 = one grunt every 12.5s while your share is short). The battle multiplies it all by 5 again. Hard cap: 60 grunts at once.

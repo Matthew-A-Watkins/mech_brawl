@@ -87,24 +87,33 @@ local mechs = MechClient.new({
 	end,
 })
 
+-- Settings (rebind controls): P or the gear at the top right, in both places.
+local SettingsMenu = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Client"):WaitForChild("SettingsMenu"))
+SettingsMenu.new({ mechCamera = mechs.camera })
+
 -- Lobby UI (pad signs, squad panel) in the lobby place.
 if IN_LOBBY_PLACE then
 	local LobbyHud = require(ReplicatedStorage:WaitForChild("Lobby"):WaitForChild("Client"):WaitForChild("LobbyHud"))
 	LobbyHud.new()
 end
 
--- Match UI (phase timer, scrap, upgrade bay).
-if MatchConfig.Mode == "Match" then
-	local MatchClient = MatchFolder:WaitForChild("Client")
-	local MatchHud = require(MatchClient:WaitForChild("MatchHud"))
-	local ShopWindow = require(MatchClient:WaitForChild("ShopWindow"))
-	local matchHud = MatchHud.new()
-	ShopWindow.new({
-		mechCamera = mechs.camera,
-		notify = function(text)
-			matchHud:Announce(text, Color3.fromRGB(255, 140, 110))
-		end,
-	})
+-- Match UI (phase timer, scrap, upgrade bay). Only where a match can run: the match
+-- place, or the lobby when it hosts matches itself (Studio). Built on its own thread:
+-- it waits for the match's remotes, and that must never hold up movement below.
+local LobbyConfig = require(ReplicatedStorage:WaitForChild("Lobby"):WaitForChild("LobbyConfig"))
+if MatchConfig.Mode == "Match" and (not IN_LOBBY_PLACE or LobbyConfig.LobbyHostsMatches()) then
+	task.spawn(function()
+		local MatchClient = MatchFolder:WaitForChild("Client")
+		local MatchHud = require(MatchClient:WaitForChild("MatchHud"))
+		local ShopWindow = require(MatchClient:WaitForChild("ShopWindow"))
+		local matchHud = MatchHud.new()
+		ShopWindow.new({
+			mechCamera = mechs.camera,
+			notify = function(text)
+				matchHud:Announce(text, Color3.fromRGB(255, 140, 110))
+			end,
+		})
+	end)
 end
 
 local function teardown()

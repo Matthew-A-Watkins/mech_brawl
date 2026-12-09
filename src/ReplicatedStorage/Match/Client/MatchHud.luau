@@ -45,6 +45,7 @@ local PHASE_NAMES = { Waiting = "STARTING", Prep = "PREP", Battle = "BATTLE", En
 
 local function label(props, parent: Instance)
 	local l = Instance.new("TextLabel")
+	l.Text = "" -- (never show Roblox's default "Label" before the first update)
 	l.BackgroundTransparency = 1
 	l.TextColor3 = WHITE
 	l.Font = Enum.Font.GothamBold
@@ -82,19 +83,28 @@ function MatchHud.new()
 		Font = Enum.Font.GothamBlack,
 	}, gui)
 
+	-- Scrap readout: bottom-left, stacked above the mech health bars (MechHud). The
+	-- top-left belongs to Roblox's menu / chat buttons.
+	local scrap = Instance.new("Frame")
+	scrap.Name = "Scrap"
+	scrap.BackgroundTransparency = 1
+	scrap.AnchorPoint = Vector2.new(0, 1)
+	scrap.Position = UDim2.new(0, 28, 1, -112)
+	scrap.Size = UDim2.fromOffset(420, 70)
+	scrap.Parent = gui
 	self.carriedLabel = label({
-		Position = UDim2.fromOffset(24, 18),
+		Position = UDim2.fromOffset(0, 0),
 		Size = UDim2.fromOffset(320, 26),
 		TextSize = 20,
 		TextColor3 = SCRAP,
 		TextXAlignment = Enum.TextXAlignment.Left,
-	}, gui)
+	}, scrap)
 	self.bankedLabel = label({
-		Position = UDim2.fromOffset(24, 44),
+		Position = UDim2.fromOffset(0, 26),
 		Size = UDim2.fromOffset(320, 22),
 		TextSize = 16,
 		TextXAlignment = Enum.TextXAlignment.Left,
-	}, gui)
+	}, scrap)
 
 	self.banner = label({
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -211,13 +221,13 @@ function MatchHud.new()
 	self.effectsFolder.Parent = Workspace.CurrentCamera
 	self.hoardLabel = label({
 		AnchorPoint = Vector2.new(0, 0),
-		Position = UDim2.fromOffset(24, 68),
+		Position = UDim2.fromOffset(0, 50),
 		Size = UDim2.fromOffset(420, 20),
 		TextSize = 15,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextColor3 = Color3.fromRGB(255, 210, 80),
 		Visible = false,
-	}, gui)
+	}, scrap)
 	self.pingLabel = label({
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 80),

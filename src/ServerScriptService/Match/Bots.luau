@@ -118,6 +118,8 @@ function Bots:Spawn(cframe: CFrame)
 	model:SetAttribute("Aiming", false)
 	model:SetAttribute("Shots", 0)
 	model:PivotTo(cframe)
+	-- Stream the whole body in and out at once (CharacterAnimator needs every joint).
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	model.Parent = getFolder()
 	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
 	pcall(function()

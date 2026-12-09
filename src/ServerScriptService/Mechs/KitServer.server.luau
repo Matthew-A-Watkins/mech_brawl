@@ -177,7 +177,7 @@ MechRemotes.Melee.OnServerEvent:Connect(function(player: Player, profile, origin
 	if not allowed(profile, loadout, MechKit.Mounts(loadout)) then
 		return
 	end
-	if (origin - root.Position).Magnitude > P.OriginTolerance then
+	if (origin - root.Position).Magnitude > DamageService.Slack(player, root, P.OriginTolerance) then
 		return
 	end
 	local now = os.clock()

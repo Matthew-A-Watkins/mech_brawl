@@ -49,7 +49,7 @@ local PlaceRole = require(ReplicatedStorage:WaitForChild("PlaceRole"))
 local LobbyConfig = require(ReplicatedStorage:WaitForChild("Lobby"):WaitForChild("LobbyConfig"))
 -- In the lobby place, matches only run here in Studio (live: a reserved match server).
 local HOSTED = PlaceRole == "Lobby"
-if HOSTED and not (RunService:IsStudio() or LobbyConfig.MatchPlaceId == 0) then
+if HOSTED and not LobbyConfig.LobbyHostsMatches() then
 	return
 end
 local TeleportService = game:GetService("TeleportService")
@@ -342,6 +342,7 @@ local function spawnPilot(p)
 		return
 	end
 	if p.player then
+		p.player.RespawnLocation = layout.bases[p.slot].spawnLocation
 		p.player:LoadCharacter()
 	elseif p.bot then
 		p.bot:Spawn(layout.bases[p.slot].spawn)
@@ -385,7 +386,15 @@ local function onCharacter(player: Player, character: Model)
 		while not character:IsDescendantOf(Workspace) do
 			character.AncestryChanged:Wait()
 		end
-		SpeedSanity.Teleport(player, layout.bases[p.slot].spawn)
+		local spawnAt = layout.bases[p.slot].spawn
+		SpeedSanity.Teleport(player, spawnAt)
+		-- Backup for the RespawnLocation: if the client's copy still ended up somewhere
+		-- else (it owns its character's physics), put it back once it has settled.
+		task.delay(0.4, function()
+			if character.Parent and root.Parent and participantOf(player) == p and (root.Position - spawnAt.Position).Magnitude > 60 then
+				SpeedSanity.Teleport(player, spawnAt)
+			end
+		end)
 	end
 	humanoid.Died:Connect(function()
 		local current = participantOf(player)
@@ -592,6 +601,7 @@ local function returnToLobby(players: { Player })
 		return
 	end
 	for _, player in players do
+		player.RespawnLocation = nil
 		player:SetAttribute("InMatch", nil)
 		player:SetAttribute("Slot", nil)
 		player:SetAttribute("Eliminated", nil)

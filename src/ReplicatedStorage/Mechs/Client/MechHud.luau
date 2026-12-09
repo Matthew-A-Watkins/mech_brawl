@@ -20,6 +20,12 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local MechKit = require(ReplicatedStorage:WaitForChild("Mechs"):WaitForChild("Kit"):WaitForChild("MechKit"))
+local Keybinds = require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds"))
+
+-- "[E]" style hint for an action's current key (settings menu binds).
+local function hint(id: string): string
+	return "[" .. Keybinds.Label(id) .. "]"
+end
 
 local MechHud = {}
 MechHud.__index = MechHud
@@ -250,7 +256,7 @@ function MechHud:SetKit(loadout, mounts)
 	local hasHeat = mounts.Primary == "MechMinigun" or mounts.Primary == "MechBeam"
 	self.heatLabel.Visible = hasHeat
 	self.heatBack.Visible = hasHeat
-	self.punchLabel.Text = if mounts.Punch then "[F] PUNCH" else "[F] PARRY"
+	self.punchLabel.Text = if mounts.Punch then hint("Punch") .. " PUNCH" else hint("Parry") .. " PARRY"
 end
 
 --[[
@@ -268,7 +274,7 @@ function MechHud:UpdateKit(info)
 		self.specialFill.Size = UDim2.fromScale(math.clamp(info.specialReady, 0, 1), 1)
 		self.specialFill.BackgroundColor3 = if ready then DASH else Color3.fromRGB(120, 120, 130)
 		self.specialLabel.Text = if ready
-			then string.format("[R] %s", string.upper(self.specialName))
+			then string.format("%s %s", hint("Special"), string.upper(self.specialName))
 			else string.format("%s  %.1fs", string.upper(self.specialName), info.specialRemaining)
 		self.specialLabel.TextTransparency = if ready then 0 else 0.35
 	end
@@ -280,11 +286,11 @@ function MechHud:UpdateKit(info)
 		if gun.def.Heat then
 			self.rightFill.Size = UDim2.fromScale(math.clamp(gun.heat, 0, 1), 1)
 			self.rightFill.BackgroundColor3 = if gun.overheated then HEAT_HOT else HEAT_COOL
-			self.rightLabel.Text = if gun.overheated then "OVERHEATED" else "[RMB] " .. gun.def.DisplayName
+			self.rightLabel.Text = if gun.overheated then "OVERHEATED" else hint("Aim") .. " " .. gun.def.DisplayName
 		else
 			self.rightFill.Size = UDim2.fromScale(gun:GetReady(), 1)
 			self.rightFill.BackgroundColor3 = HEAT_COOL
-			self.rightLabel.Text = "[RMB] " .. gun.def.DisplayName
+			self.rightLabel.Text = hint("Aim") .. " " .. gun.def.DisplayName
 		end
 	elseif right == "Barrier" then
 		local mech = info.primary and info.primary.mech
@@ -296,11 +302,11 @@ function MechHud:UpdateKit(info)
 		self.rightLabel.Text = if locked
 			then "BARRIER BROKEN"
 			elseif mech and mech:GetAttribute("BarrierUp") then "BARRIER UP"
-			else "[RMB] BARRIER"
+			else hint("Aim") .. " BARRIER"
 	elseif right == "Parry" and info.sword then
 		self.rightFill.Size = UDim2.fromScale(info.sword:GetReady(), 1)
 		self.rightFill.BackgroundColor3 = BLADE_COLOR
-		self.rightLabel.Text = "[RMB] PARRY"
+		self.rightLabel.Text = hint("Aim") .. " PARRY"
 	end
 	if mounts.ParryKeys and info.sword then
 		self.punchLabel.TextTransparency = if info.sword:GetReady() >= 1 then 0 else 0.65

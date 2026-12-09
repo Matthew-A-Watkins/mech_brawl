@@ -219,6 +219,23 @@ MatchConfig.Creeps = {
 
 	SightRange = 90,
 	Spread = 2.5,
+	-- Every grunt's other attack: it plants a foot, leans in and fires a quick burst of
+	-- bolts from its eyes (the gun drops to the hip meanwhile). Animated by every
+	-- client's CharacterAnimator from the grunt's EyeBurst attribute (server time).
+	EyeBurst = {
+		Range = 60, -- Only at this range or closer.
+		Cooldown = NumberRange.new(5, 9), -- Seconds between bursts (per grunt, random).
+		WindUp = 0.35, -- The step in...
+		Shots = 4, -- ...the burst...
+		Interval = 0.09,
+		Recover = 0.35, -- ...and settling back.
+		Step = 3, -- Studs it steps toward the target.
+		BoltSpeed = 210,
+		Spread = 1.5,
+		PilotDamage = 8,
+		MechDamage = 15,
+		Color = Color3.fromRGB(255, 45, 45),
+	},
 	Types = {
 		Rifle = {
 			Health = 70,

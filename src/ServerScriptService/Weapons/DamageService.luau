@@ -180,6 +180,29 @@ function DamageService.PilotedMech(player: Player): Model?
 	return nil
 end
 
+--[[
+	Lag allowance for anything a client reports (shot origins, hit points). The
+	server's copy of a moving body trails what the client sees by about its ping plus
+	Roblox's interpolation buffer, so a fixed distance check drops legit shots from
+	anyone moving fast on a real connection. Capped so a stalled client gains nothing.
+]]
+function DamageService.LagWindow(player: Player): number
+	local ok, ping = pcall(player.GetNetworkPing, player)
+	local seconds = if ok and typeof(ping) == "number" then ping else 0.1
+	return math.clamp(seconds, 0, 0.6) + 0.2
+end
+
+-- How far a reported point may sit from the server's copy of `part`: a base distance
+-- plus how far that part travels within the player's lag window.
+function DamageService.Slack(player: Player, part: BasePart, base: number): number
+	return base + part.AssemblyLinearVelocity.Magnitude * DamageService.LagWindow(player) * 1.25
+end
+
+-- Mech origin checks (guns, beam, laser, punches): tolerances are tuned for a 1x mech.
+function DamageService.MechSlack(player: Player, mech: Model, root: BasePart, base: number): number
+	return DamageService.Slack(player, root, base * (mech:GetAttribute("Scale") or 1))
+end
+
 function DamageService.PilotOf(mech: Model): Player?
 	local pilotId = mech:GetAttribute("PilotId")
 	if not pilotId or pilotId == 0 then

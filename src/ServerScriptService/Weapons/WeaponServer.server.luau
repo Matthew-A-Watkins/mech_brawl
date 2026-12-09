@@ -251,7 +251,7 @@ end)
 local function fireMounted(player: Player, state, id: string, def, shotId: number, origin: Vector3, direction: Vector3)
 	local mech = mountedMech(player, id)
 	local mechRoot = mech and mech.PrimaryPart
-	if not mechRoot or (origin - mechRoot.Position).Magnitude > SV.MaxMountedOriginOffset then
+	if not mechRoot or (origin - mechRoot.Position).Magnitude > DamageService.MechSlack(player, mech, mechRoot, SV.MaxMountedOriginOffset) then
 		return
 	end
 	local now = os.clock()
@@ -347,7 +347,7 @@ FireRemote.OnServerEvent:Connect(function(player: Player, shotId, origin, direct
 			return -- no handheld weapons from inside a mech
 		end
 		local head = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
-		if not head or (origin - head.Position).Magnitude > SV.MaxOriginOffset then
+		if not head or (origin - head.Position).Magnitude > DamageService.Slack(player, head, SV.MaxOriginOffset) then
 			return
 		end
 	end
@@ -423,7 +423,7 @@ HitRemote.OnServerEvent:Connect(function(player: Player, shotId, hitPart, hitPos
 	end
 
 	-- Is the target actually near that point on the server?
-	if (hitPart.Position - hitPosition).Magnitude > SV.HitTargetTolerance + hitPart.Size.Magnitude / 2 then
+	if (hitPart.Position - hitPosition).Magnitude > DamageService.Slack(player, hitPart, SV.HitTargetTolerance) + hitPart.Size.Magnitude / 2 then
 		return
 	end
 	-- No shooting into a base through its forcefield (match prep).
@@ -518,7 +518,7 @@ BeamRemote.OnServerEvent:Connect(function(player: Player, weaponId, origin, dire
 		return
 	end
 	local root = mech.PrimaryPart
-	if not root or (origin - root.Position).Magnitude > SV.BeamOriginOffset then
+	if not root or (origin - root.Position).Magnitude > DamageService.MechSlack(player, mech, root, SV.BeamOriginOffset) then
 		return
 	end
 	local now = os.clock()
@@ -566,7 +566,7 @@ BeamRemote.OnServerEvent:Connect(function(player: Player, weaponId, origin, dire
 		m.beamTarget = nil
 		return
 	end
-	if (hitPart.Position - hitPosition).Magnitude > SV.HitTargetTolerance + hitPart.Size.Magnitude / 2 then
+	if (hitPart.Position - hitPosition).Magnitude > DamageService.Slack(player, hitPart, SV.HitTargetTolerance) + hitPart.Size.Magnitude / 2 then
 		return
 	end
 	if DamageService.ShieldBlocks(origin, hitPosition) then
@@ -673,7 +673,7 @@ MeleeRemote.OnServerEvent:Connect(function(player: Player, hitPart, hitPosition)
 	if reach.Magnitude > def.Range + SV.MeleeRangeTolerance then
 		return
 	end
-	if (hitPart.Position - hitPosition).Magnitude > SV.HitTargetTolerance + hitPart.Size.Magnitude / 2 then
+	if (hitPart.Position - hitPosition).Magnitude > DamageService.Slack(player, hitPart, SV.HitTargetTolerance) + hitPart.Size.Magnitude / 2 then
 		return
 	end
 	if DamageService.ShieldBlocks(head.Position, hitPosition) then

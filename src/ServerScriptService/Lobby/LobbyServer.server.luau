@@ -191,7 +191,7 @@ local function launch(squad)
 		end
 	end
 
-	local studio = RunService:IsStudio() or LobbyConfig.MatchPlaceId == 0
+	local studio = LobbyConfig.LobbyHostsMatches()
 	if studio then
 		-- Studio: run the match right here (MatchServer listens to the bridge).
 		if LobbyBridge.Busy then
