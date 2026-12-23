@@ -240,6 +240,7 @@ function MatchHud.new()
 		TextTransparency = 1,
 		TextStrokeTransparency = 1,
 	}, gui)
+	Controls.Hud(gui) -- (bigger, inside the safe area on a TV)
 
 	local remotes = MatchFolder:WaitForChild("Remotes")
 	self.devRemote = remotes:WaitForChild("Dev")

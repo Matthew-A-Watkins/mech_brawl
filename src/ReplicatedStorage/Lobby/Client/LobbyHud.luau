@@ -14,6 +14,7 @@
 	Everything hides while you're in a (Studio) test match.
 ]]
 
+local ContextActionService = game:GetService("ContextActionService")
 local HttpService = game:GetService("HttpService")
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
@@ -91,19 +92,25 @@ function LobbyHud.new()
 	corner(panel, 10)
 	self.panel = panel
 	Controls.FitToScreen(panel, 70) -- (phones)
-	-- Controller: the Cursor button jumps into the panel (and back out).
+	-- Controller: the Cursor button jumps into the panel; B leaves it. (While you're in it
+	-- Controls keeps the Cursor button for the menu, since it's D-pad down by default.)
 	Controls.Bind("Lobby_Cursor", { "Cursor" }, Enum.ContextActionPriority.Medium.Value, function(_, state, input)
 		if state ~= Enum.UserInputState.Begin or not (input and Keybinds.IsPadKey(input.KeyCode)) then
 			return Enum.ContextActionResult.Pass
 		end
-		local selected = GuiService.SelectedObject
-		if selected and selected:IsDescendantOf(panel) then
-			Controls.ClearSelection(panel)
-		elseif panel.Visible then
+		if panel.Visible then
 			Controls.SelectFirst(panel)
 		end
 		return Enum.ContextActionResult.Sink
 	end)
+	ContextActionService:BindActionAtPriority("Lobby_LeavePanel", function(_, state)
+		local selected = GuiService.SelectedObject
+		if state ~= Enum.UserInputState.Begin or not selected or not selected:IsDescendantOf(panel) then
+			return Enum.ContextActionResult.Pass
+		end
+		Controls.ClearSelection(panel)
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.ContextActionPriority.High.Value + 1000, Enum.KeyCode.ButtonB)
 	self.panelTitle = make("TextLabel", {
 		Font = Enum.Font.GothamBlack,
 		TextSize = 20,
@@ -225,6 +232,8 @@ function LobbyHud.new()
 		TextTransparency = 1,
 		TextStrokeTransparency = 1,
 	}, gui)
+	Controls.Hud(self.countdown) -- (bigger, inside the safe area on a TV; so is the panel)
+	Controls.Hud(self.notice)
 	gui.Parent = player:WaitForChild("PlayerGui")
 
 	local remotes = LobbyFolder:WaitForChild("Remotes")
@@ -407,7 +416,7 @@ function LobbyHud:_update()
 	-- Touch: top right, out of the way of the on-screen buttons.
 	local touch = Controls.Device == "Touch"
 	self.panel.AnchorPoint = if touch then Vector2.new(1, 0) else Vector2.new(1, 1)
-	self.panel.Position = if touch then UDim2.new(1, -12, 0, 52) else UDim2.new(1, -24, 1, -24)
+	self.panel.Position = if touch then UDim2.new(1, -12, 0, 52) else Controls.SafePosition(UDim2.new(1, -24, 1, -24))
 	local cursorHeld = UserInputService:IsKeyDown(LobbyConfig.CursorKey) and pad ~= nil
 	self.cursor.Modal = cursorHeld
 	if cursorHeld then

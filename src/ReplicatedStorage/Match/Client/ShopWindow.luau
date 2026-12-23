@@ -218,9 +218,11 @@ function ShopWindow.new(deps)
 			button.Activated:Connect(function()
 				self.shopRemote:FireServer("Buy", category, option.Id)
 			end)
-			button.MouseEnter:Connect(function()
+			local function describe()
 				description.Text = option.Name .. ": " .. option.Description
-			end)
+			end
+			button.MouseEnter:Connect(describe)
+			button.SelectionGained:Connect(describe) -- (controller)
 			options[option.Id] = button
 			y += 40
 		end

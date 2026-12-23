@@ -179,6 +179,7 @@ function MovementCamera:SetEnabled(enabled: boolean)
 		self:_restore() -- take our offset back out before handing the camera over
 	end
 	self.enabled = enabled
+	self._preLook = nil -- (don't scale a turn made by the other camera)
 end
 
 function MovementCamera:_restore()

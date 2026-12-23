@@ -211,6 +211,7 @@ function MechHud.new(config)
 	require(ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Keybinds")).Changed:Connect(redrawHints)
 	self.ejectBack, self.ejectFill = bar(gui, UDim2.new(0.5, -90, 1, -90), UDim2.fromOffset(180, 6), JETS)
 	self.ejectBack.Visible = false
+	Controls.Hud(gui) -- (bigger, inside the safe area on a TV)
 
 	gui.Parent = playerGui
 
@@ -228,6 +229,7 @@ function MechHud.new(config)
 		Position = UDim2.new(0.5, 0, 0.5, 60),
 		Size = UDim2.fromOffset(300, 30),
 	}, promptGui)
+	Controls.Hud(promptGui)
 	promptGui.Parent = playerGui
 	self.promptGui = promptGui
 	return self

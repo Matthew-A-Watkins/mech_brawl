@@ -149,9 +149,11 @@ function LoadoutWindow.new(deps)
 				self:_refresh()
 				self:_describe(category, option)
 			end)
-			button.MouseEnter:Connect(function()
+			local function describe()
 				self:_describe(category, option)
-			end)
+			end
+			button.MouseEnter:Connect(describe)
+			button.SelectionGained:Connect(describe) -- (controller)
 			self.buttons[category][option.Id] = button
 		end
 	end

@@ -168,9 +168,16 @@ Open the matching place file in Studio and connect with the Rojo plugin.
 | D-pad left / right | Previous / next weapon |
 | D-pad up | Use the upgrade terminal |
 | D-pad down | Lobby: jump into your squad panel |
-| Back | Settings |
+| View (touchpad on PlayStation) | Settings |
 
-In menus (settings, upgrade bay, play-again vote, squad panel) the D-pad moves the selection, A presses and B closes.
+In menus (settings, upgrade bay, play-again vote, squad panel) the D-pad moves the selection, A presses and B closes. While a menu has the selection, the controller doesn't move your character, jump or fire.
+
+**Consoles (Xbox, PlayStation):** the same controller support, plus:
+- **TV layout:** on a TV-sized display (`GuiService.ViewportDisplaySize` = Large) the HUD and windows are drawn 1.5x bigger at 1080p and kept 5% in from the screen edges, which some TVs cut off. HUD panels opt in with `Controls.Hud(...)`; windows with `Controls.FitToScreen(...)`. The amounts are `TV_REFERENCE_HEIGHT` and `TV_SAFE` in `Settings/Controls`.
+- **Button names:** hints show Cross / Circle / Square / Triangle / L1... on a PlayStation controller.
+- **Settings menu:** only the controller column shows when there's no keyboard.
+- **Turning it on:** scripts can't. In the [Creator Dashboard](https://create.roblox.com/dashboard/creations), open the experience's audience / access settings, tick **Console** in the device list and save. It's an experience setting, so it covers both places. The experience also needs its Content Ratings Questionnaire filled in.
+- **Testing in Studio:** pick a console in the device emulator and open the Controller Emulator (**Emulation** tab > **Controller**), or plug in a real controller.
 
 **Phones and tablets:** the movement system turns off Roblox's default touch controls (they'd fight it), so `Settings/Client/TouchControls` draws its own while the last input was touch:
 - **Left half:** a floating joystick (put your thumb down anywhere and drag; push it all the way to sprint).
@@ -718,5 +725,4 @@ You spawn in the centre facing north. Each station has a floating sign.
 - **Ladders, seats and water** hand control back to the Humanoid (`Suspended` state). Momentum isn't preserved through them.
 - **Client authority:** a determined exploiter can still move up to the server's tolerance (129 st/s by default) or fake their position within it. The sanity check stops speed and fly hacks, not subtle ones. Use `Action = "Rubberband"` if you want enforcement.
 - **Frame-rate independence:** velocity integration is substepped at 120 Hz, so strafing gain is identical at 60 and 240 FPS. Ground probing and state transitions still run once per frame, so at very low FPS (under 20) the bhop window is effectively coarser.
-- **Keyboard and mouse only.** `MovementInput` is the only module to change for gamepad or touch: add bindings and fill the same snapshot fields.
 - Not tested against packages that replace the default `PlayerModule`. The script calls `PlayerModule:GetControls():Disable()`.

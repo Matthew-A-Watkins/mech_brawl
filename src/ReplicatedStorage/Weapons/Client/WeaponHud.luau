@@ -117,6 +117,7 @@ function WeaponHud.new(config)
 		BackgroundTransparency = 1,
 	}, gui)
 	Controls.Dock(panel) -- (moves up above the touch buttons on phones / tablets)
+	Controls.Hud(panel) -- (bigger, inside the safe area on a TV; the crosshair stays as is)
 	self.panel = panel
 
 	local function text(name: string, props)

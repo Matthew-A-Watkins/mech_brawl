@@ -27,7 +27,12 @@
 	                                               current device ("" on touch)
 	  Controls.SelectFirst(container)              controller: put the UI selection on the
 	                                               first button inside (menus)
-	  Controls.FitToScreen(frame)                  shrink a fixed-size window to fit phones
+	  Controls.InMenu()                            controller: a menu has the selection, so its
+	                                               buttons and sticks don't drive the game
+	  Controls.FitToScreen(frame)                  shrink a fixed-size window to fit phones,
+	                                               enlarge it on a TV
+	  Controls.Hud(gui or frame)                   HUD panels: bigger and inside the TV-safe
+	                                               area on a TV (unchanged on other screens)
 	  Controls.Dock(frame)                         bottom-right HUD panel: moved up above
 	                                               the touch buttons while touch is active
 
@@ -47,7 +52,6 @@ local Controls = {}
 
 local STICK_DEADZONE = 0.18
 local TOUCH_SPRINT_AT = 0.92 -- touch joystick pushed this far = sprint
-local PAD = Enum.UserInputType.Gamepad1
 local SINK = Enum.ContextActionResult.Sink
 local PASS = Enum.ContextActionResult.Pass
 
@@ -57,10 +61,25 @@ local PASS = Enum.ContextActionResult.Pass
 local deviceChanged = Instance.new("BindableEvent")
 Controls.DeviceChanged = deviceChanged.Event
 
+-- The controller in use (nearly always Gamepad1, but a console can hand out another).
+local activePad = Enum.UserInputType.Gamepad1
+
+local function isPad(inputType: Enum.UserInputType): boolean
+	return inputType.Value >= Enum.UserInputType.Gamepad1.Value and inputType.Value <= Enum.UserInputType.Gamepad8.Value
+end
+
+function Controls.ActivePad(): Enum.UserInputType
+	return activePad
+end
+
+-- Back / View opens our settings menu; without this it would also make Roblox select a
+-- random button on screen. Menus pick their own first button (SelectFirst).
+GuiService.AutoSelectGuiEnabled = false
+
 local function deviceFor(inputType: Enum.UserInputType): string?
 	if inputType == Enum.UserInputType.Touch then
 		return "Touch"
-	elseif string.find(inputType.Name, "^Gamepad") then
+	elseif isPad(inputType) then
 		return "Gamepad"
 	elseif
 		inputType == Enum.UserInputType.Keyboard
@@ -74,10 +93,23 @@ local function deviceFor(inputType: Enum.UserInputType): string?
 	return nil
 end
 
-Controls.Device = deviceFor(UserInputService:GetLastInputType())
-	or (if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then "Touch" else "Keyboard")
+-- Before any input: guess from the hardware (a console has a controller and no keyboard).
+local function guessDevice(): string
+	if UserInputService.KeyboardEnabled then
+		return "Keyboard"
+	elseif UserInputService.TouchEnabled then
+		return "Touch"
+	elseif UserInputService.GamepadEnabled or GuiService.ViewportDisplaySize == Enum.DisplaySize.Large then
+		return "Gamepad"
+	end
+	return "Keyboard"
+end
+Controls.Device = deviceFor(UserInputService:GetLastInputType()) or guessDevice()
 
 UserInputService.LastInputTypeChanged:Connect(function(inputType)
+	if isPad(inputType) then
+		activePad = inputType
+	end
 	local device = deviceFor(inputType)
 	if device and device ~= Controls.Device then
 		Controls.Device = device
@@ -101,6 +133,50 @@ function Controls.Hint(id: string): string
 end
 
 --------------------------------------------------------------------------------
+-- Menus on a controller: who has the buttons, the game or a menu?
+--------------------------------------------------------------------------------
+local menuContainer: Instance? = nil -- the menu SelectFirst was last called for
+local capturing = false
+
+-- Really on screen: it and everything around it is visible.
+local function shown(object: Instance): boolean
+	local node: Instance? = object
+	while node do
+		if node:IsA("GuiObject") and not node.Visible then
+			return false
+		elseif node:IsA("LayerCollector") then
+			return node.Enabled
+		end
+		node = node.Parent
+	end
+	return false -- (not in a ScreenGui any more)
+end
+
+-- While the settings menu waits for a new button, nothing else may react to it.
+function Controls.SetCapturing(on: boolean)
+	capturing = on
+end
+
+function Controls.InMenu(): boolean
+	if capturing then
+		return true
+	end
+	if Controls.Device ~= "Gamepad" then
+		return false
+	end
+	local selected = GuiService.SelectedObject
+	if not selected then
+		return false
+	end
+	if shown(selected) then
+		return true
+	end
+	GuiService.SelectedObject = nil -- its menu went away: give the controls back
+	menuContainer = nil
+	return false
+end
+
+--------------------------------------------------------------------------------
 -- Analog: sticks and the touch joystick
 --------------------------------------------------------------------------------
 local padMove, padLook = Vector2.zero, Vector2.zero
@@ -119,7 +195,7 @@ local function deadzone(v: Vector2): Vector2
 end
 
 UserInputService.InputChanged:Connect(function(input)
-	if input.UserInputType == PAD then
+	if isPad(input.UserInputType) then
 		if input.KeyCode == Enum.KeyCode.Thumbstick1 then
 			padMove = deadzone(Vector2.new(input.Position.X, input.Position.Y))
 		elseif input.KeyCode == Enum.KeyCode.Thumbstick2 then
@@ -128,19 +204,25 @@ UserInputService.InputChanged:Connect(function(input)
 	end
 end)
 
-UserInputService.GamepadDisconnected:Connect(function()
+UserInputService.GamepadDisconnected:Connect(function(pad)
+	if pad ~= activePad then
+		return
+	end
 	padMove, padLook, padSprint = Vector2.zero, Vector2.zero, false
 end)
 
 function Controls.Move(): Vector2
 	if padMove.Magnitude > 0 then
+		if Controls.InMenu() then
+			return Vector2.zero -- the stick is moving the menu selection
+		end
 		return padMove
 	end
 	return touchMove
 end
 
 function Controls.PadLook(): Vector2
-	return padLook
+	return if Controls.InMenu() then Vector2.zero else padLook
 end
 
 function Controls.SetTouchMove(v: Vector2)
@@ -208,7 +290,7 @@ local function keyDown(key: EnumItem): boolean
 		return UserInputService:IsMouseButtonPressed(key :: any)
 	end
 	if Keybinds.IsPadKey(key) then
-		return UserInputService:IsGamepadButtonDown(PAD, key :: any)
+		return not Controls.InMenu() and UserInputService:IsGamepadButtonDown(activePad, key :: any)
 	end
 	return UserInputService:IsKeyDown(key :: any)
 end
@@ -277,8 +359,15 @@ local function bindNow(b: Binding)
 			return PASS
 		end
 		local result = PASS
+		-- In a menu the controller belongs to the menu: A presses a button there, it
+		-- doesn't also jump. Releases still go through, so nothing stays held.
+		local menu = Keybinds.IsPadKey(input.KeyCode) and Controls.InMenu()
 		for _, id in ids do
-			if id == "Sprint" and Keybinds.IsPadKey(input.KeyCode) then
+			if menu and id ~= "Settings" then
+				if state ~= Enum.UserInputState.Begin then
+					b.handler(id, state, input)
+				end
+			elseif id == "Sprint" and Keybinds.IsPadKey(input.KeyCode) then
 				-- Controller sprint is a toggle.
 				if state == Enum.UserInputState.Begin then
 					padSprint = not padSprint
@@ -337,7 +426,7 @@ local function notify(id: string, began: boolean)
 end
 
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then
+	if processed or (isPad(input.UserInputType) and Controls.InMenu()) then
 		return
 	end
 	for id in listeners do
@@ -377,59 +466,172 @@ function Controls.Press(id: string, began: boolean)
 end
 
 --------------------------------------------------------------------------------
--- Docking: bottom-right HUD panels move up out of the way of the touch buttons
+-- HUD layout. The HUD is laid out in pixels for a monitor. Two things move it:
+--   * TVs (consoles): everything is enlarged to read from the sofa and moved in from
+--     the screen edges, which some TVs cut off (Controls.Hud)
+--   * touch: bottom-right panels move up above the touch buttons (Controls.Dock)
 --------------------------------------------------------------------------------
-local docked: { [GuiObject]: UDim2 } = {}
+local TV_REFERENCE_HEIGHT = 720 -- On a TV the UI is this many units tall: 1.5x at 1080p.
+local TV_SAFE = 0.05 -- Keep this fraction of a TV screen's edges clear.
+local HUD_MARGIN_X, HUD_MARGIN_TOP, HUD_MARGIN_BOTTOM = 28, 14, 28 -- Margins the HUD already has.
+
+type Placed = { base: UDim2, tv: boolean, dock: boolean, scale: UIScale? }
+local placed: { [GuiObject]: Placed } = {}
+local fitters: { () -> () } = {} -- (FitToScreen windows)
 local dockInset = 0
 
-local function applyDock(frame: GuiObject, base: UDim2)
-	frame.Position = base + UDim2.fromOffset(0, -dockInset)
+local function viewportSize(): Vector2
+	local camera = workspace.CurrentCamera
+	return if camera then camera.ViewportSize else Vector2.new(1280, 720)
+end
+
+function Controls.IsTV(): boolean
+	return GuiService.ViewportDisplaySize == Enum.DisplaySize.Large
+end
+
+-- How much bigger the UI is drawn (1 on everything but a TV).
+function Controls.UiScale(): number
+	return if Controls.IsTV() then math.clamp(viewportSize().Y / TV_REFERENCE_HEIGHT, 1, 3) else 1
+end
+
+-- A HUD position, adjusted for a TV: offsets grow with the UI, and anything placed from
+-- a screen edge also moves in to the safe area. All panels on an edge move by the same
+-- amount, so stacked ones stay stacked.
+function Controls.SafePosition(base: UDim2): UDim2
+	if not Controls.IsTV() then
+		return base
+	end
+	local s = Controls.UiScale()
+	local safe = viewportSize() * TV_SAFE
+	local x, y = base.X.Offset * s, base.Y.Offset * s
+	if base.X.Scale == 0 then
+		x += math.max(0, safe.X - HUD_MARGIN_X * s)
+	elseif base.X.Scale == 1 then
+		x -= math.max(0, safe.X - HUD_MARGIN_X * s)
+	end
+	if base.Y.Scale == 0 then
+		y += math.max(0, safe.Y - HUD_MARGIN_TOP * s)
+	elseif base.Y.Scale == 1 then
+		y -= math.max(0, safe.Y - HUD_MARGIN_BOTTOM * s)
+	end
+	return UDim2.new(base.X.Scale, x, base.Y.Scale, y)
+end
+
+local function place(frame: GuiObject, entry: Placed)
+	local position = if entry.tv then Controls.SafePosition(entry.base) else entry.base
+	frame.Position = if entry.dock then position + UDim2.fromOffset(0, -dockInset) else position
+	if entry.scale then
+		entry.scale.Scale = Controls.UiScale()
+	end
+end
+
+local function entryFor(frame: GuiObject): Placed
+	local entry = placed[frame]
+	if not entry then
+		entry = { base = frame.Position, tv = false, dock = false, scale = nil }
+		placed[frame] = entry
+		frame.Destroying:Connect(function()
+			placed[frame] = nil
+		end)
+	end
+	return entry
 end
 
 function Controls.Dock(frame: GuiObject)
-	docked[frame] = frame.Position
-	applyDock(frame, frame.Position)
-	frame.Destroying:Connect(function()
-		docked[frame] = nil
-	end)
+	local entry = entryFor(frame)
+	entry.dock = true
+	place(frame, entry)
 end
+
+local function addHudFrame(frame: GuiObject)
+	local entry = entryFor(frame)
+	entry.tv = true
+	-- (A window with FitToScreen already has a scale that knows about TVs.)
+	if not entry.scale and not frame:FindFirstChildOfClass("UIScale") then
+		local scale = Instance.new("UIScale")
+		scale.Parent = frame
+		entry.scale = scale
+	end
+	place(frame, entry)
+end
+
+-- One panel, or every panel directly inside a ScreenGui (call it once they're all made;
+-- full-screen layers and zero-size helper buttons are left alone).
+function Controls.Hud(root: Instance)
+	if root:IsA("GuiObject") then
+		addHudFrame(root)
+		return
+	end
+	for _, child in root:GetChildren() do
+		if child:IsA("GuiObject") then
+			local size = child.Size
+			local fullScreen = size.X.Scale >= 1 and size.Y.Scale >= 1
+			if not fullScreen and size ~= UDim2.new() then
+				addHudFrame(child)
+			end
+		end
+	end
+end
+
+local function relayout()
+	for frame, entry in placed do
+		place(frame, entry)
+	end
+	for _, fit in fitters do
+		fit()
+	end
+end
+
+GuiService:GetPropertyChangedSignal("ViewportDisplaySize"):Connect(relayout)
+local viewportConnection: RBXScriptConnection? = nil
+local function watchCamera()
+	if viewportConnection then
+		viewportConnection:Disconnect()
+		viewportConnection = nil
+	end
+	local camera = workspace.CurrentCamera
+	if camera then
+		viewportConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(relayout)
+	end
+	relayout()
+end
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera)
+watchCamera()
 
 function Controls.SetDockInset(pixels: number)
 	if pixels == dockInset then
 		return
 	end
 	dockInset = pixels
-	for frame, base in docked do
-		applyDock(frame, base)
+	for frame, entry in placed do
+		if entry.dock then
+			place(frame, entry)
+		end
 	end
 end
 
 --------------------------------------------------------------------------------
--- Small screens: shrink a fixed-size window to fit (phones)
+-- Windows: shrink a fixed-size window to fit a phone, enlarge it on a TV
 --------------------------------------------------------------------------------
 function Controls.FitToScreen(frame: GuiObject, margin: number?)
 	local scale = frame:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
 	scale.Parent = frame
 	local pad = margin or 24
 	local function fit()
-		local camera = workspace.CurrentCamera
-		if not camera then
-			return
-		end
-		local viewport = camera.ViewportSize
+		local viewport = viewportSize()
 		local size = frame.Size
 		local w = size.X.Offset + size.X.Scale * viewport.X
 		local h = size.Y.Offset + size.Y.Scale * viewport.Y
 		if w <= 0 or h <= 0 then
 			return
 		end
-		scale.Scale = math.min(1, (viewport.X - pad * 2) / w, (viewport.Y - pad * 2) / h)
+		local edge = if Controls.IsTV() then viewport * TV_SAFE else Vector2.zero
+		local padX, padY = math.max(pad, edge.X), math.max(pad, edge.Y)
+		local fits = math.min((viewport.X - padX * 2) / w, (viewport.Y - padY * 2) / h)
+		scale.Scale = math.max(0.05, math.min(Controls.UiScale(), fits))
 	end
 	fit()
-	local camera = workspace.CurrentCamera
-	if camera then
-		camera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)
-	end
+	table.insert(fitters, fit)
 	return scale
 end
 
@@ -437,12 +639,14 @@ end
 -- Menus on a controller
 --------------------------------------------------------------------------------
 function Controls.SelectFirst(container: Instance?)
+	menuContainer = container
 	if Controls.Device ~= "Gamepad" or not container then
 		return
 	end
 	local best, bestY = nil, math.huge
 	for _, d in container:GetDescendants() do
-		if d:IsA("GuiButton") and d.Visible and d.Selectable and d.AbsoluteSize.X > 0 then
+		-- (shown: a visible button in a hidden row doesn't count)
+		if d:IsA("GuiButton") and d.Selectable and d.AbsoluteSize.X > 0 and shown(d) then
 			local y = d.AbsolutePosition.Y * 10000 + d.AbsolutePosition.X
 			if y < bestY then
 				best, bestY = d, y
@@ -455,10 +659,19 @@ function Controls.SelectFirst(container: Instance?)
 end
 
 function Controls.ClearSelection(container: Instance?)
+	menuContainer = nil
 	local selected = GuiService.SelectedObject
 	if selected and (container == nil or selected:IsDescendantOf(container)) then
 		GuiService.SelectedObject = nil
 	end
 end
+
+-- Picked up a controller with a menu already open: put the selection in it.
+deviceChanged.Event:Connect(function(device)
+	local container = menuContainer
+	if device == "Gamepad" and container and not GuiService.SelectedObject then
+		Controls.SelectFirst(container)
+	end
+end)
 
 return Controls

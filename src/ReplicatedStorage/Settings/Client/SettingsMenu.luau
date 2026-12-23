@@ -15,6 +15,7 @@
 ]]
 
 local ContextActionService = game:GetService("ContextActionService")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -103,6 +104,7 @@ function SettingsMenu.new(deps)
 		Size = UDim2.fromOffset(36, 36),
 		BackgroundTransparency = 0.25,
 	}, gui)
+	self.gear.Selectable = false -- (controllers open it with their Settings button)
 	self.gear.Activated:Connect(function()
 		self:SetOpen(not self.open)
 	end)
@@ -138,7 +140,7 @@ function SettingsMenu.new(deps)
 		Size = UDim2.new(1, -48, 0, 28),
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, panel)
-	make("TextLabel", {
+	self.help = make("TextLabel", {
 		Text = "Pick a slot, then press the new key or button.  Backspace clears it.  Pick it again to cancel.",
 		Font = Enum.Font.Gotham,
 		TextSize = 13,
@@ -149,8 +151,9 @@ function SettingsMenu.new(deps)
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, panel)
 
+	self.headers = {}
 	for i, title in { "KEYBOARD / MOUSE", "CONTROLLER" } do
-		make("TextLabel", {
+		self.headers[i] = make("TextLabel", {
 			Text = title,
 			Font = Enum.Font.GothamBlack,
 			TextSize = 11,
@@ -332,9 +335,16 @@ function SettingsMenu:SetOpen(open: boolean)
 end
 
 function SettingsMenu:_refresh()
+	-- Consoles have no keyboard: only show the controller column.
+	local showKeys = UserInputService.KeyboardEnabled or not UserInputService.GamepadEnabled
+	self.headers[1].Visible = showKeys
+	self.help.Text = if showKeys
+		then "Pick a slot, then press the new key or button.  Backspace clears it.  Pick it again to cancel."
+		else "Pick an action, then press the new button.  Wait a few seconds to cancel."
 	for id, row in self.rows do
 		local keys = Keybinds.Get(id)
 		for slot, b in row.slots do
+			b.Visible = showKeys
 			local capturing = self.capture and self.capture.id == id and self.capture.slot == slot
 			b.Text = if capturing then "press a key…" else Keybinds.KeyName(keys[slot])
 			b.TextColor3 = if capturing then PANEL else TEXT
@@ -353,7 +363,9 @@ function SettingsMenu:_refresh()
 			end
 		end
 	end
-	local settingsKey = Keybinds.Label("Settings")
+	local settingsKey = if Controls.Device == "Gamepad"
+		then Keybinds.KeyName(Enum.KeyCode.ButtonB)
+		else Keybinds.Label("Settings")
 	self.closeButton.Text = if settingsKey ~= "—" then string.format("CLOSE  (%s)", settingsKey) else "CLOSE"
 end
 
@@ -375,7 +387,14 @@ function SettingsMenu:_beginCapture(action, slot: number, b: TextButton)
 	local padSlot = slot == PAD_SLOT
 	local inputs = { Enum.UserInputType.Keyboard }
 	if padSlot then
-		table.insert(inputs, Enum.UserInputType.Gamepad1)
+		table.insert(inputs, Controls.ActivePad())
+		-- Take the selection off the slot meanwhile, or A and the D-pad would press and
+		-- move it instead of being captured. _endCapture puts it back.
+		Controls.SetCapturing(true)
+		if GuiService.SelectedObject then
+			self.reselect = b
+			GuiService.SelectedObject = nil
+		end
 	elseif action.mouse then
 		table.insert(inputs, Enum.UserInputType.MouseButton1)
 		table.insert(inputs, Enum.UserInputType.MouseButton2)
@@ -434,6 +453,22 @@ function SettingsMenu:_endCapture()
 	if self.capture then
 		self.capture = nil
 		ContextActionService:UnbindAction(CAPTURE_ACTION)
+		local reselect = self.reselect
+		self.reselect = nil
+		if self.open then
+			-- (Once the captured button is up again, so it doesn't also press the slot.)
+			task.delay(0.2, function()
+				if self.capture then
+					return
+				end
+				Controls.SetCapturing(false)
+				if reselect and self.open and not GuiService.SelectedObject then
+					GuiService.SelectedObject = reselect
+				end
+			end)
+		else
+			Controls.SetCapturing(false)
+		end
 	end
 end
 

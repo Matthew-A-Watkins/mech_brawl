@@ -33,6 +33,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local MovementConfig = require(ReplicatedStorage:WaitForChild("Movement"):WaitForChild("MovementConfig"))
 local WeaponConfig = require(ReplicatedStorage:WaitForChild("Weapons"):WaitForChild("WeaponConfig"))
@@ -266,13 +267,41 @@ local PAD_NAMES = {
 	ButtonR2 = "RT",
 	ButtonL3 = "LS",
 	ButtonR3 = "RS",
-	ButtonSelect = "Back",
-	ButtonStart = "Start",
+	ButtonSelect = "View",
+	ButtonStart = "Menu",
 	DPadUp = "D-Up",
 	DPadDown = "D-Down",
 	DPadLeft = "D-Left",
 	DPadRight = "D-Right",
 }
+
+-- The same buttons on a PlayStation controller.
+local PLAYSTATION_NAMES = {
+	ButtonA = "Cross",
+	ButtonB = "Circle",
+	ButtonX = "Square",
+	ButtonY = "Triangle",
+	ButtonL1 = "L1",
+	ButtonR1 = "R1",
+	ButtonL2 = "L2",
+	ButtonR2 = "R2",
+	ButtonL3 = "L3",
+	ButtonR3 = "R3",
+	ButtonSelect = "Touchpad",
+	ButtonStart = "Options",
+}
+
+-- Roblox names a button after the connected controller: A is "ButtonCross" on PlayStation.
+local function isPlayStation(): boolean
+	return RunService:IsClient() and UserInputService:GetStringForKeyCode(Enum.KeyCode.ButtonA) == "ButtonCross"
+end
+
+local function padName(name: string): string?
+	if PAD_NAMES[name] and isPlayStation() then
+		return PLAYSTATION_NAMES[name] or PAD_NAMES[name]
+	end
+	return PAD_NAMES[name]
+end
 
 function Keybinds.IsPadKey(key: EnumItem?): boolean
 	return key ~= nil and key.EnumType == Enum.KeyCode and PAD_NAMES[key.Name] ~= nil
@@ -283,7 +312,7 @@ function Keybinds.KeyName(key: EnumItem?): string
 		return "—"
 	end
 	local item = key :: EnumItem
-	return SHORT[item.Name] or PAD_NAMES[item.Name] or item.Name
+	return SHORT[item.Name] or padName(item.Name) or item.Name
 end
 
 -- The controller button of an action, for HUD hints ("—" if none).
