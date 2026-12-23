@@ -66,7 +66,8 @@ function CharacterBody.ApplyPhysicalProperties(character: Model, config)
 	return character.DescendantAdded:Connect(apply)
 end
 
-function CharacterBody.new(character: Model, config)
+-- `extraIgnore`: more instances the body's probes should ignore (e.g. a pilot sitting in a mech).
+function CharacterBody.new(character: Model, config, extraIgnore: { Instance }?)
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	assert(humanoid, "CharacterBody: character has no Humanoid")
 	local root = humanoid.RootPart or character:FindFirstChild("HumanoidRootPart")
@@ -107,7 +108,11 @@ function CharacterBody.new(character: Model, config)
 	-- Raycast setup
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { character }
+	local ignore = { character }
+	for _, instance in extraIgnore or {} do
+		table.insert(ignore, instance)
+	end
+	params.FilterDescendantsInstances = ignore
 	params.RespectCanCollide = true
 	params.CollisionGroup = root.CollisionGroup
 	self.params = params
@@ -281,6 +286,52 @@ function CharacterBody:ProbeGround(wasGrounded: boolean, suppressed: boolean)
 		probe.floorVelocity = part:GetVelocityAtPosition(result.Position)
 	end
 	return probe
+end
+
+function CharacterBody:GetPosition(): Vector3
+	return self.root.Position
+end
+
+-- Wall beside the body: a ray from the root sideways, out to the body's half-width
+-- (WallProbeRadius) plus `distance`. Used for wall running.
+function CharacterBody:ProbeWall(direction: Vector3, distance: number): RaycastResult?
+	local flat = Vector3.new(direction.X, 0, direction.Z)
+	if flat.Magnitude < 1e-3 then
+		return nil
+	end
+	local reach = self.config.Collision.WallProbeRadius + distance
+	return Workspace:Raycast(self.root.Position, flat.Unit * reach, self.params)
+end
+
+-- How far the body can travel along `direction` before a sphere of `radius` around the
+-- root hits something solid (blink dashes use this so you can't teleport through walls).
+function CharacterBody:SweepClearance(direction: Vector3, distance: number, radius: number): number
+	local flat = Vector3.new(direction.X, 0, direction.Z)
+	if flat.Magnitude < 1e-3 or distance <= 0 then
+		return 0
+	end
+	local result = Workspace:Spherecast(self.root.Position, radius, flat.Unit * distance, self.params)
+	if result then
+		return math.max(0, result.Distance - 0.5)
+	end
+	return distance
+end
+
+-- Moves the body instantly, keeping its rotation (and velocity).
+function CharacterBody:Teleport(position: Vector3)
+	local root = self.root
+	root.CFrame = CFrame.new(position) * root.CFrame.Rotation
+	table.clear(self._samples) -- don't read the jump as speed
+end
+
+-- Height of the feet above whatever is below, or math.huge if nothing within maxDistance.
+function CharacterBody:HeightAboveGround(maxDistance: number): number
+	local feet = self.humanoid.HipHeight + self.root.Size.Y / 2
+	local result = Workspace:Raycast(self.root.Position, Vector3.new(0, -(feet + maxDistance), 0), self.params)
+	if not result then
+		return math.huge
+	end
+	return math.max(0, result.Distance - feet)
 end
 
 -- Removes the component of planar velocity that would drive into walls, so you slide along them.

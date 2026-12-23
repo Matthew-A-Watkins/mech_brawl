@@ -42,7 +42,8 @@ end
 	shot = {
 		origin: Vector3, direction: Vector3 (unit), speed: number, range: number,
 		visualStart: Vector3,          -- where the bolt is drawn from (muzzle)
-		style: { Color, Width, Length, ConvergeTime, ImpactSize?, Trail: { Width, Lifetime }? },
+		style: { Color, Width, Length, ConvergeTime, ImpactSize?, Trail: { Width, Lifetime }?,
+		         OnImpact: ((position, normal) -> ())? },  -- custom impact (mech weapons: MechFX)
 		ignore: { Instance },          -- e.g. the shooter's character
 		onHit: ((RaycastResult) -> ())?,
 	}
@@ -157,7 +158,11 @@ function BulletRenderer:_step(dt: number)
 
 		if finished then
 			if result then
-				self:Impact(result.Position, result.Normal, style.Color, style.ImpactSize)
+				if style.OnImpact then
+					style.OnImpact(result.Position, result.Normal)
+				else
+					self:Impact(result.Position, result.Normal, style.Color, style.ImpactSize)
+				end
 				if b.onHit then
 					task.spawn(b.onHit, result)
 				end

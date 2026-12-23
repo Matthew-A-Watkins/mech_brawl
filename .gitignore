@@ -13,3 +13,6 @@
 
 # Rojo / tooling output
 sourcemap.json
+
+# Roblox Open Cloud API key used by publish.sh (never commit)
+.roblox_api_key

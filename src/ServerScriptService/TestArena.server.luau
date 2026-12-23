@@ -18,9 +18,12 @@
 	  South  : Walls - long wall, angled walls, V corners, pillar field, obstacle
 	           heights, stair heights
 	  S-East : Shooting range - dummies at 25/50/100/175 studs, a strafing dummy, backstop
+	  Far S  : Mech targets - unpiloted dummy mechs (plain, Electrified, strafing Fortified)
+	           facing north (vent on the back). They rebuild 3s after being destroyed.
 ]]
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
@@ -32,6 +35,10 @@ local SETTINGS = {
 	RespawnPlayers = true, -- Respawn anyone who loaded in before the arena existed.
 }
 
+local MatchConfig = require(ReplicatedStorage:WaitForChild("Match"):WaitForChild("MatchConfig"))
+if MatchConfig.Mode ~= "TestArena" then
+	return -- a match builds its own map (ServerScriptService > Match)
+end
 if not SETTINGS.Enabled or (SETTINGS.StudioOnly and not RunService:IsStudio()) then
 	return
 end
@@ -596,6 +603,59 @@ if SETTINGS.RespawnPlayers then
 			player:LoadCharacter()
 		end
 	end
+end
+
+--------------------------------------------------------------------------------
+-- Mech targets: unpiloted dummy mechs to test the mech kit against
+--------------------------------------------------------------------------------
+do
+	local Mechs = ReplicatedStorage:WaitForChild("Mechs")
+	local MechBuilder = require(Mechs:WaitForChild("MechBuilder"))
+	local MechKit = require(Mechs:WaitForChild("Kit"):WaitForChild("MechKit"))
+	local CharacterBody = require(ReplicatedStorage:WaitForChild("Movement"):WaitForChild("Bodies"):WaitForChild("CharacterBody"))
+	local mechsFolder = Workspace:WaitForChild("Mechs")
+	local targets = folder("MechTargets", arena)
+	sign(targets, "MECH TARGETS\nplain · electrified (don't touch) · strafing fortified\nvent on the back", Vector3.new(60, 0, 268), 5)
+
+	local function spawnDummy(name: string, position: Vector3, kit, strafe: boolean)
+		local loadout = MechKit.Sanitize(kit)
+		local config = MechKit.BuildConfig(loadout)
+		local feet = O + position
+		local mech = MechBuilder.Build(config, 0, CFrame.lookAt(feet, feet + Vector3.new(0, 0, -1)))
+		mech.Name = name
+		mech.Parent = mechsFolder
+		CharacterBody.ApplyPhysicalProperties(mech, config)
+		local root = mech.PrimaryPart
+		if root then
+			pcall(function()
+				root:SetNetworkOwner(nil)
+			end)
+		end
+		local humanoid = mech:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.AutoRotate = false
+		end
+		if strafe and humanoid then
+			humanoid.WalkSpeed = 22
+			task.spawn(function()
+				local direction = 1
+				while mech.Parent and not mech:GetAttribute("Destroyed") do
+					humanoid:Move(Vector3.new(direction, 0, 0), false)
+					task.wait(2.5)
+					direction = -direction
+				end
+			end)
+		end
+		mech.AncestryChanged:Connect(function(_, parent)
+			if parent == nil then
+				task.delay(3, spawnDummy, name, position, kit, strafe)
+			end
+		end)
+	end
+
+	spawnDummy("TargetMech", Vector3.new(80, 0, 300), {}, false)
+	spawnDummy("ElectrifiedMech", Vector3.new(130, 0, 300), { Defense = "Electrified" }, false)
+	spawnDummy("StrafingMech", Vector3.new(180, 0, 330), { Defense = "Fortified" }, true)
 end
 
 print("[TestArena] Built at", O)

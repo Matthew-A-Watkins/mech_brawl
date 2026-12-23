@@ -193,7 +193,11 @@ function MovementDebugHud:_update(dt: number)
 			slope,
 			if controller.grounded then floor else ""
 		),
-		"<b>DASH</b>   " .. cooldownText(controller.dashCooldown),
+		(function()
+			local energy, max = controller:GetDashCharges()
+			local color = if energy >= 1 then "#7CFF7C" else "#FF9A5A"
+			return string.format('<b>DASH</b>   <font color="%s">%.1f / %d</font>', color, energy, max)
+		end)(),
 		"<b>SLIDE+</b> " .. cooldownText(controller.slideBoostCooldown),
 		string.format("<b>HOPS</b>   %d", controller.hopChain),
 		string.format("<b>CROUCH</b> %s", if body and body:IsCrouched() then "yes" else "no"),

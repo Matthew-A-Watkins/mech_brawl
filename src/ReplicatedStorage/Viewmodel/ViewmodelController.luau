@@ -7,14 +7,19 @@
 	replicated). All motion is procedural and driven by the MovementController, so
 	the hands react to exactly what the movement system is doing:
 
-	  hold pose (item)  +  state pose (sprint/slide/crouch/dash)
-	  + walk bob + idle breathing + look sway + air lag + strafe lean
-	  + spring kicks (jump/land/dash/slide/recoil) + draw animation
+	  hold pose (item)  +  state pose (sprint/slide/crouch/dash/wall run/jets/air),
+	                       sprung so every change of state overshoots and settles
+	  + run cycle (figure-8 when sprinting, also along walls) + idle breathing
+	  + look sway + inertia (hands lag behind acceleration) + strafe lean + jet rumble
+	  + spring kicks (jump/land/dash/slide/recoil) + draw animation (overshoots home)
 	  + animation layers set by gameplay code (e.g. the reload tilt)
 
 	Items can contain sub-Models ("groups", e.g. Slide, Magazine, Flash) that gameplay
 	code animates independently with SetGroupOffset / SetGroupVisible. Items that set
-	`LeftHand` (a CFrame in item space) get a left arm, animatable as group "LeftArm".
+	`LeftHand` (a CFrame in item space) get a left arm, animatable as group "LeftArm"
+	(`LeftArmReloadOnly`: hidden except while gameplay code shows it). Items that set
+	`AnimatedRightArm` get their right arm as group "RightArm", offset in HAND space,
+	so it can let go of the grip (e.g. to work a bolt).
 
 	The final hand CFrame is relative to the camera after MovementCamera has applied
 	its kicks/tilt, so camera roll during slides tilts the hands with it.
@@ -59,6 +64,26 @@ local function scaled(cf: CFrame, scale: number): CFrame
 	return CFrame.new(cf.Position * scale) * cf.Rotation
 end
 
+-- Under-damped spring toward `target` (overshoots, then settles). Substepped so big
+-- frame times stay stable. Returns the new position and velocity.
+local SUBSTEP = 1 / 240
+local function springTo(position: Vector3, velocity: Vector3, target: Vector3, k: number, d: number, dt: number): (Vector3, Vector3)
+	local steps = math.max(1, math.ceil(dt / SUBSTEP))
+	local h = dt / steps
+	for _ = 1, steps do
+		velocity += ((target - position) * k - velocity * d) * h
+		position += velocity * h
+	end
+	return position, velocity
+end
+
+-- 0 -> 1 with a little overshoot past 1 before settling (the "back" ease).
+local function easeOutBack(t: number): number
+	local c1 = 1.70158
+	local c3 = c1 + 1
+	return 1 + c3 * (t - 1) ^ 3 + c1 * (t - 1) ^ 2
+end
+
 -- Name of the sub-Model directly under `itemModel` that contains `part`, if any.
 local function groupOf(part: Instance, itemModel: Instance): string?
 	local node = part.Parent
@@ -99,6 +124,7 @@ function ViewmodelController.new(config)
 	self.kickPosition = Spring.new(S.Stiffness, S.Damping)
 	self.kickRotation = Spring.new(S.Stiffness, S.Damping)
 	self.sway = Spring.new(config.Sway.Stiffness, config.Sway.Damping)
+	self.inertia = Spring.new(config.Inertia.Stiffness, config.Inertia.Damping)
 
 	self:_resetMotion()
 
@@ -114,6 +140,10 @@ function ViewmodelController:_resetMotion()
 	self.bobAmount = 0
 	self.posePosition = Vector3.zero
 	self.poseRotation = Vector3.zero
+	self.poseVelocity = Vector3.zero
+	self.poseAngularVelocity = Vector3.zero
+	self.lastVelocity = nil
+	self.lastVy = 0
 	self.airOffset = 0
 	self.strafe = 0
 	self.forward = 0
@@ -122,6 +152,7 @@ function ViewmodelController:_resetMotion()
 	self.kickPosition:Reset()
 	self.kickRotation:Reset()
 	self.sway:Reset()
+	self.inertia:Reset()
 	table.clear(self.layers)
 	table.clear(self.groupOffsets)
 	self.aimAlpha = 0
@@ -188,6 +219,7 @@ function ViewmodelController:Equip(item)
 			part = part,
 			rest = rest,
 			group = group,
+			handSpace = not inItem, -- right arm: offsets are in hand space, not item space
 			static = if group then nil else scaled(if inItem then item.Grip * rest else rest, scale),
 			transparency = part.Transparency,
 		}
@@ -201,7 +233,7 @@ function ViewmodelController:Equip(item)
 	end
 	for _, descendant in arms:GetDescendants() do
 		if descendant:IsA("BasePart") then
-			add(descendant, descendant.CFrame, false)
+			add(descendant, descendant.CFrame, false, if item.AnimatedRightArm then "RightArm" else nil)
 		end
 	end
 	for _, descendant in itemModel:GetDescendants() do
@@ -234,6 +266,9 @@ function ViewmodelController:Equip(item)
 		if child:IsA("Model") and child:GetAttribute("HiddenByDefault") then
 			self:SetGroupVisible(child.Name, false)
 		end
+	end
+	if item.LeftArmReloadOnly then
+		self:SetGroupVisible("LeftArm", false)
 	end
 end
 
@@ -371,12 +406,14 @@ function ViewmodelController:_render(dt: number)
 	self.kickPosition:Update(dt)
 	self.kickRotation:Update(dt)
 
-	-- WALK BOB
+	-- RUN CYCLE: a "smile" curve walking; sprinting (and running along a wall) adds a
+	-- figure-8 of pitch / yaw so the gun pumps with every stride.
 	local B = C.Bob
-	local walking = movement.grounded and (state == "Grounded" or state == "Sprinting" or state == "Crouching")
+	local wallRunning = state == "WallRunning"
+	local walking = wallRunning or (movement.grounded and (state == "Grounded" or state == "Sprinting" or state == "Crouching"))
 	local bobTarget = 0
 	if walking then
-		local multiplier = if state == "Sprinting"
+		local multiplier = if state == "Sprinting" or wallRunning
 			then B.SprintMultiplier
 			elseif state == "Crouching" then B.CrouchMultiplier
 			else 1
@@ -387,7 +424,11 @@ function ViewmodelController:_render(dt: number)
 	local bob = self.bobAmount * motion.Bob
 	local phase = self.bobPhase
 	local bobPosition = Vector3.new(math.sin(phase) * B.AmountX, -math.cos(2 * phase) * B.AmountY, 0) * bob
-	local bobRotation = Vector3.new(0, 0, math.sin(phase) * B.Roll * bob)
+	local bobRotation = Vector3.new(
+		math.sin(2 * phase) * B.Pitch,
+		math.cos(phase) * B.Yaw,
+		math.sin(phase) * B.Roll
+	) * bob
 
 	-- IDLE BREATHING (fades out while moving)
 	local idle = Vector3.new(
@@ -396,12 +437,33 @@ function ViewmodelController:_render(dt: number)
 		0
 	)
 
-	-- STATE POSE
+	-- STATE POSE (sprung: overshoots into each new pose and settles)
 	local pose = C.Poses[state]
 	local targetPosePosition = if pose then pose.Position else Vector3.zero
 	local targetPoseRotation = if pose then pose.Rotation else Vector3.zero
-	self.posePosition = expLerp(self.posePosition, targetPosePosition, C.PoseSmoothing, dt)
-	self.poseRotation = expLerp(self.poseRotation, targetPoseRotation, C.PoseSmoothing, dt)
+	if wallRunning then
+		-- Lean the gun away from the wall (mirrored for a wall on the left).
+		local side = movement.wallSide or 0
+		targetPosePosition = Vector3.new(targetPosePosition.X * side, targetPosePosition.Y, targetPosePosition.Z)
+		targetPoseRotation = Vector3.new(targetPoseRotation.X, targetPoseRotation.Y * side, targetPoseRotation.Z * side)
+	end
+	if movement.jetting then
+		targetPosePosition += C.JetPose.Position
+		targetPoseRotation += C.JetPose.Rotation
+	elseif not movement.grounded and not wallRunning and state == "Airborne" then
+		targetPosePosition += C.AirPose.Position
+		targetPoseRotation += C.AirPose.Rotation
+	end
+	local PS = C.PoseSpring
+	self.posePosition, self.poseVelocity = springTo(self.posePosition, self.poseVelocity, targetPosePosition, PS.Stiffness, PS.Damping, dt)
+	self.poseRotation, self.poseAngularVelocity = springTo(self.poseRotation, self.poseAngularVelocity, targetPoseRotation, PS.Stiffness, PS.Damping, dt)
+
+	-- JET RUMBLE: thrust shakes the hands.
+	local rumble = Vector3.zero
+	if movement.jetting then
+		local J = C.JetPose
+		rumble = Vector3.new(math.sin(self.time * 53), math.sin(self.time * 71), math.sin(self.time * 37)) * J.Rumble
+	end
 
 	-- AIR: rising -> hands drop, falling -> hands lift.
 	local A = C.Air
@@ -424,10 +486,25 @@ function ViewmodelController:_render(dt: number)
 	self.strafe = expLerp(self.strafe, lateral, St.Smoothing, dt)
 	self.forward = expLerp(self.forward, forward, St.Smoothing, dt)
 
-	-- DRAW ANIMATION (ease-out cubic). Items may define their own.
+	-- INERTIA: speeding up / turning / starting to fall shoves the hands the other way,
+	-- and they spring back (with a wobble).
+	local I = C.Inertia
+	local lastVelocity = self.lastVelocity or velocity
+	local accel = (velocity - lastVelocity) / math.max(dt, 1 / 240)
+	local vAccel = (movement.vy - self.lastVy) / math.max(dt, 1 / 240)
+	self.lastVelocity = velocity
+	self.lastVy = movement.vy
+	if right.Magnitude > 1e-3 and look.Magnitude > 1e-3 then
+		local localAccel = Vector3.new(accel:Dot(right.Unit), math.clamp(vAccel, -400, 400) * I.VerticalFactor, -accel:Dot(look.Unit))
+		self.inertia:Impulse(-localAccel * I.Strength * dt)
+	end
+	self.inertia:Update(dt)
+	self.inertia:Clamp(I.Max)
+
+	-- DRAW ANIMATION: swings in and overshoots home. Items may define their own.
 	local E = item.Equip or C.Equip
 	local t = math.clamp(self.equipTime / E.Duration, 0, 1)
-	local remaining = (1 - t) ^ 3
+	local remaining = 1 - easeOutBack(t)
 	local equipPosition = E.Offset * remaining
 	local equipRotation = E.Rotation * remaining
 
@@ -454,12 +531,17 @@ function ViewmodelController:_render(dt: number)
 		+ Vector3.new(-self.strafe * St.Shift, self.airOffset, math.max(self.forward, 0) * St.PullBack)
 	local motionRotation = self.poseRotation + bobRotation + Vector3.new(0, 0, -self.strafe * St.Roll)
 
+	local inertiaPosition = self.inertia.position
+	local inertiaRotation = Vector3.new(inertiaPosition.Y, -inertiaPosition.X, -inertiaPosition.X) * C.Inertia.Tilt
 	local position = motionPosition * steady
+		+ inertiaPosition * steady
+		+ rumble * steady
 		+ self.kickPosition.position * kickScale
 		+ swayPosition
 		+ equipPosition
 		+ layerPosition
 	local rotation = motionRotation * steady
+		+ inertiaRotation * steady
 		+ self.kickRotation.position * kickScale
 		+ swayRotation
 		+ equipRotation
@@ -490,7 +572,8 @@ function ViewmodelController:_render(dt: number)
 	for i, entry in self.entries do
 		local handSpace = entry.static
 		if not handSpace then
-			handSpace = scaled(grip * (groupOffsets[entry.group] or IDENTITY) * entry.rest, scale)
+			local offset = groupOffsets[entry.group] or IDENTITY
+			handSpace = scaled(if entry.handSpace then offset * entry.rest else grip * offset * entry.rest, scale)
 		end
 		cframes[i] = world * handSpace
 	end

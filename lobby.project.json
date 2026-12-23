@@ -1,0 +1,116 @@
+{
+  "name": "mech_brawler_lobby",
+  "tree": {
+    "$className": "DataModel",
+    "Lighting": {
+      "$properties": {
+        "Technology": "Future",
+        "EnvironmentDiffuseScale": 1,
+        "EnvironmentSpecularScale": 1,
+        "GlobalShadows": true,
+        "Brightness": 2,
+        "ClockTime": 14.5,
+        "OutdoorAmbient": [
+          0.5,
+          0.5,
+          0.5
+        ]
+      },
+      "Atmosphere": {
+        "$className": "Atmosphere",
+        "$properties": {
+          "Density": 0.3,
+          "Offset": 0.25,
+          "Color": [
+            0.78,
+            0.78,
+            0.78
+          ],
+          "Decay": [
+            0.42,
+            0.44,
+            0.49
+          ],
+          "Glare": 0,
+          "Haze": 0
+        }
+      },
+      "Sky": {
+        "$className": "Sky"
+      },
+      "Bloom": {
+        "$className": "BloomEffect",
+        "$properties": {
+          "Intensity": 1,
+          "Size": 24,
+          "Threshold": 2
+        }
+      }
+    },
+    "Workspace": {
+      "$properties": {},
+      "Terrain": {
+        "$className": "Terrain",
+        "$properties": {
+          "Decoration": true
+        }
+      }
+    },
+    "ReplicatedStorage": {
+      "Movement": {
+        "$path": "src/ReplicatedStorage/Movement"
+      },
+      "Viewmodel": {
+        "$path": "src/ReplicatedStorage/Viewmodel"
+      },
+      "Weapons": {
+        "$path": "src/ReplicatedStorage/Weapons"
+      },
+      "Mechs": {
+        "$path": "src/ReplicatedStorage/Mechs"
+      },
+      "Match": {
+        "$path": "src/ReplicatedStorage/Match"
+      },
+      "Lobby": {
+        "$path": "src/ReplicatedStorage/Lobby"
+      },
+      "Settings": {
+        "$path": "src/ReplicatedStorage/Settings"
+      },
+      "PlaceRole": {
+        "$path": "src/Places/Lobby/PlaceRole.luau"
+      }
+    },
+    "ServerScriptService": {
+      "Movement": {
+        "$path": "src/ServerScriptService/Movement"
+      },
+      "TestArena": {
+        "$path": "src/ServerScriptService/TestArena.server.luau"
+      },
+      "Weapons": {
+        "$path": "src/ServerScriptService/Weapons"
+      },
+      "Mechs": {
+        "$path": "src/ServerScriptService/Mechs"
+      },
+      "Match": {
+        "$path": "src/ServerScriptService/Match"
+      },
+      "Lobby": {
+        "$path": "src/ServerScriptService/Lobby"
+      },
+      "Settings": {
+        "$path": "src/ServerScriptService/Settings"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "MovementClient": {
+          "$path": "src/StarterPlayer/StarterPlayerScripts/MovementClient.client.luau"
+        }
+      }
+    }
+  }
+}
